@@ -666,6 +666,25 @@ async function buildUniversalOrderPayload(
     order = data;
   }
 
+  // Teste de order.paid: usar o ÚLTIMO pedido efetivamente pago (o mais recente),
+  // e não um pedido qualquer com status forçado para "pago".
+  if (!order && extraOptions?.force_paid) {
+    const { data: latestPaid, error: errPaid } = await supabase
+      .from('orders')
+      .select('*')
+      .eq('payment_status', 'paid')
+      .order('created_at', { ascending: false, nullsFirst: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (errPaid) {
+      console.warn('[buildUniversalOrderPayload] Erro ao buscar último pedido pago:', errPaid);
+    } else if (latestPaid) {
+      order = latestPaid;
+      console.log(`[buildUniversalOrderPayload] Último pedido pago encontrado: #${order.order_number} (${order.id})`);
+    }
+  }
+
   // Se não foi fornecido orderId ou não encontrou, busca o ÚLTIMO pedido real do sistema
   if (!order) {
     // 1. Tentar ordenar por created_at decrescente (nulls last)
@@ -1569,6 +1588,7 @@ Deno.serve(async (req) => {
       JSON.stringify({
         success: atLeastOneSuccess,
         event_type,
+        test_order_number: is_test ? (payload?.order_number ?? null) : undefined,
         dispatches: dispatchResults,
         status_code: primaryResult.statusCode,
         error: atLeastOneSuccess ? undefined : primaryResult.errorMessage || `Webhook retornou HTTP ${primaryResult.statusCode}`,
