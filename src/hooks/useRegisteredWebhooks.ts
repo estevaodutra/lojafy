@@ -391,7 +391,9 @@ export const useRegisteredWebhooks = () => {
       if (success) {
         toast({
           title: 'Teste enviado com sucesso!',
-          description: `O webhook respondeu com status ${statusCode} OK`,
+          description: data?.test_order_number
+            ? `Pedido #${data.test_order_number} enviado. O webhook respondeu com status ${statusCode} OK`
+            : `O webhook respondeu com status ${statusCode} OK`,
         });
       } else {
         toast({
