@@ -1,7 +1,7 @@
 {
-  "hash": "7c6377e73c16f249951799a7e5c3db48c7222ad4",
-  "shortHash": "7c6377e",
-  "message": "fix(pipeline): remove reset to default option from pipeline settings",
-  "author": "Lojafy Developer",
-  "timestamp": 1795110027976
+  "hash": "e474fd44e35475497a5642a26837644cee93c47d",
+  "shortHash": "e474fd4",
+  "message": "Merge pull request #4 from estevaodutra/fix/webhook-test-latest-paid-order",
+  "author": "Estevão Dutra",
+  "timestamp": 1797981553986
 }

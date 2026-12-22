@@ -18,6 +18,7 @@ import {
   AlertCircle,
   ExternalLink,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useNavigate } from 'react-router-dom';
@@ -75,6 +76,7 @@ export const OrderActionBar = ({
   const [noteOpen, setNoteOpen] = useState(false);
   const [trackingOpen, setTrackingOpen] = useState(false);
   const [isUpdatingMl, setIsUpdatingMl] = useState(false);
+  const [isResolvingPendencia, setIsResolvingPendencia] = useState(false);
 
   const isAdmin = userRole === 'admin' || userRole === 'super_admin';
   const isSupplier = userRole === 'supplier';
@@ -93,6 +95,41 @@ export const OrderActionBar = ({
   const cancelableStatuses = ['pendente', 'pago', 'recebido', 'embalado', 'em_reposicao'];
   const showCancel = cancelableStatuses.includes(order.status) && (isAdmin || isSupplier || isReseller);
   const hasTransitions = getAvailableTransitions(order.status).length > 0;
+
+  // Pendência (produto não vinculado, falha na cobrança...): revalida itens e cobra o parceiro
+  // Venda ML que o parceiro já comprou "por fora" pelo checkout (pedido manual pago com a mesma etiqueta)
+  const isDuplicatePendencia = order.pendencia_motivo === 'possivel_duplicidade';
+
+  const handleResolvePendencia = async () => {
+    if (
+      isDuplicatePendencia &&
+      !window.confirm(
+        'Esta venda do Mercado Livre já foi paga pelo parceiro em um pedido manual (mesma etiqueta). ' +
+        'Confirmar o cancelamento deste pedido duplicado? O que tiver sido debitado da carteira será estornado.'
+      )
+    ) {
+      return;
+    }
+    setIsResolvingPendencia(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('ml-order-webhook', {
+        body: { action: 'resolve_pendencia', order_id: order.id },
+      });
+      if (error || !data?.success) {
+        throw new Error(data?.error || error?.message || 'Não foi possível liberar a pendência.');
+      }
+      toast.success(
+        isDuplicatePendencia
+          ? 'Pedido duplicado cancelado. O pedido manual segue normalmente.'
+          : 'Pendência resolvida. O parceiro foi notificado para pagamento.'
+      );
+      onRefresh?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsResolvingPendencia(false);
+    }
+  };
 
   const handleCopyOrderNumber = () => {
     navigator.clipboard.writeText(order.order_number);
@@ -192,6 +229,25 @@ export const OrderActionBar = ({
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 py-1.5">
+        {order.status === 'pendencia' && userRole === 'super_admin' && (
+          <Button
+            size="sm"
+            onClick={handleResolvePendencia}
+            disabled={isResolvingPendencia}
+            className="h-8 px-3 text-xs font-semibold gap-1.5 bg-red-600 hover:bg-red-700 text-white"
+            title={order.pendencia_motivo ? `Motivo: ${order.pendencia_motivo}` : undefined}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>
+              {isResolvingPendencia
+                ? 'Liberando...'
+                : isDuplicatePendencia
+                  ? 'Cancelar venda duplicada'
+                  : 'Resolver pendência'}
+            </span>
+          </Button>
+        )}
+
         {/* Botão Único Unificado: Abrir Ocorrência (ou Ver Ocorrência Aberta) */}
         {existingTicketId ? (
           <Button

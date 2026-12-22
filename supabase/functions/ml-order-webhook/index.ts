@@ -2,6 +2,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { getPublicSignedUrl } from '../_shared/get-public-signed-url.ts';
+import { isInternalRequest } from '../_shared/internalAuth.ts';
+import { notifyMlOrder, flagOrderPendencia, flagIfPaidManualDuplicate } from '../_shared/mlOrderNotify.ts';
+import { enqueueAdminAlert } from '../_shared/email.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -765,8 +768,15 @@ async function repairExistingOrder(orderRecord: any, resellerUserId: string, tar
   totalSupplierCost = Math.round(totalSupplierCost * 100) / 100;
   totalResellerCost = Math.round(totalResellerCost * 100) / 100;
 
-  // Atualizar itens do pedido no banco
-  if (compiledItems.length > 0 && compiledItems[0].productId) {
+  // Atualizar itens do pedido no banco — somente enquanto o pedido não tem fulfillment
+  // (apagar itens com fulfillment criado removeria os itens do fornecedor em cascata).
+  const { count: fulfillmentCount } = await supabase
+    .from('supplier_fulfillments')
+    .select('id', { count: 'exact', head: true })
+    .eq('order_id', orderRecord.id);
+  const allItemsMapped = compiledItems.length > 0 && compiledItems.every((ci) => !!ci.productId);
+
+  if (allItemsMapped && !fulfillmentCount) {
     await supabase.from('order_items').delete().eq('order_id', orderRecord.id);
     for (const ci of compiledItems) {
       await supabase.from('order_items').insert({
@@ -793,81 +803,30 @@ async function repairExistingOrder(orderRecord: any, resellerUserId: string, tar
     }
   }
 
-  // 3. Checar status da remessa e pagamento no ML ou Lojafy
-  const isMlOrderPaid = mlOrder.status === 'paid' || 
-    mlOrder.payments?.some((p: any) => p.status === 'approved' || p.status === 'accredited');
-  const wasAlreadyPaid = orderRecord.payment_status === 'paid' || 
-    orderRecord.status === 'pago' || 
-    orderRecord.status === 'Pedido Pago' || 
-    orderRecord.status === 'recebido' ||
-    orderRecord.status === 'Pedido Recebido' ||
-    orderRecord.status === 'ag_liberacao_etiqueta' ||
-    orderRecord.status === 'Ag Liberação de Etiqueta' ||
-    orderRecord.status === 'embalado' ||
-    orderRecord.status === 'enviado';
+  // 3. Status a partir da remessa. O PAGAMENTO À LOJAFY NUNCA é alterado aqui:
+  //    venda paga no ML não significa que o parceiro pagou o fulfillment.
+  const isPaidToLojafy = orderRecord.payment_status === 'paid';
+  const STATUS_KEYS: Record<string, string> = {
+    'Pedido Pago': 'pago',
+    'Pedido Recebido': 'recebido',
+    'Ag Liberação de Etiqueta': 'ag_liberacao_etiqueta',
+    'Pedido Enviado': 'enviado',
+    'Finalizado': 'finalizado',
+  };
+  let finalStatus: string = STATUS_KEYS[orderRecord.status] ?? orderRecord.status;
 
-  const { data: wallet } = await supabase.from('wallets').select('saldo').eq('user_id', resellerUserId).maybeSingle();
-  const currentWalletBalance = Number(wallet?.saldo ?? 0);
-  const walletDebt = currentWalletBalance < 0 ? Math.round(Math.abs(currentWalletBalance) * 100) / 100 : 0;
-  let walletDeducted = 0;
-  let remainingPixAmount = 0;
-  let isFullyPaid = false;
-
-  // O valor devido pelo vendedor é o custo do produto na Lojafy (totalResellerCost, ex: R$ 6,90)
-  const amountToCharge = totalResellerCost > 0 ? totalResellerCost : totalSupplierCost;
-
-  if (isDelivered || isShipped) {
-    isFullyPaid = true;
-    remainingPixAmount = 0;
-  } else if (wasAlreadyPaid || isMlOrderPaid) {
-    // Pedido já está pago no Mercado Livre ou aprovado na plataforma: NUNCA regredir para pendente
-    isFullyPaid = true;
-    remainingPixAmount = 0;
-  } else if (amountToCharge <= 0) {
-    isFullyPaid = false;
-    remainingPixAmount = 0;
-  } else if (currentWalletBalance >= amountToCharge) {
-    walletDeducted = amountToCharge;
-    remainingPixAmount = 0;
-    isFullyPaid = true;
-  } else if (currentWalletBalance > 0) {
-    walletDeducted = currentWalletBalance;
-    remainingPixAmount = Math.round((amountToCharge - currentWalletBalance) * 100) / 100;
-    isFullyPaid = false;
-  } else {
-    remainingPixAmount = Math.round((amountToCharge + walletDebt) * 100) / 100;
-    isFullyPaid = false;
-  }
-
-  let qrCode = null;
-  let qrCodeBase64 = null;
-  let pixPaymentId = null;
-  let pixExpiresAt = null;
-
-  if (remainingPixAmount > 0 && !isDelivered && !isShipped && !isFullyPaid) {
-    const { data: resellerProfile } = await supabase.from('profiles').select('first_name, last_name, cpf, phone').eq('user_id', resellerUserId).maybeSingle();
-    let resellerEmail = null;
-    try {
-      const { data: authUser } = await supabase.auth.admin.getUserById(resellerUserId);
-      resellerEmail = authUser?.user?.email ?? null;
-    } catch {}
-
-    const pixRes = await generatePix24h({
-      orderNumber: orderRecord.order_number,
-      amount: remainingPixAmount,
-      description: `Fulfillment Pedido ML #${mlOrderIdStr} (Ped. #${orderRecord.order_number})`,
-      resellerUserId,
-      resellerProfile,
-      resellerEmail,
-      items: compiledItems,
-      mlOrderId: mlOrderIdStr,
-      walletDeducted,
-      totalCost: amountToCharge,
-    });
-    qrCode = pixRes.qrCode;
-    qrCodeBase64 = pixRes.qrCodeBase64;
-    pixPaymentId = pixRes.paymentId;
-    pixExpiresAt = pixRes.expiresAt;
+  if (isPaidToLojafy) {
+    if (isDelivered) finalStatus = 'finalizado';
+    else if (isShipped && !['finalizado', 'devolucao_andamento'].includes(finalStatus)) finalStatus = 'enviado';
+    // etiqueta disponível: o trigger move ag_liberacao_etiqueta -> pago
+  } else if ((isDelivered || isShipped) && !['pendencia', 'cancelado'].includes(finalStatus)) {
+    // Revalida o pagamento antes de abrir pendência (pode ter sido pago durante o reparo)
+    const { data: freshPay } = await supabase.from('orders').select('payment_status').eq('id', orderRecord.id).maybeSingle();
+    if (freshPay?.payment_status !== 'paid') await flagOrderPendencia(supabase, orderRecord.id, 'enviado_sem_pagamento', {
+      status_remessa_ml: isDelivered ? 'delivered' : 'shipped',
+      payment_status: orderRecord.payment_status,
+    }, 'Pedido despachado no ML sem pagamento à Lojafy');
+    finalStatus = STATUS_KEYS[orderRecord.status] ?? orderRecord.status; // status gravado pela pendência
   }
 
   // Extrair tarifas reais do Mercado Livre/Mercado Pago
@@ -884,56 +843,41 @@ async function repairExistingOrder(orderRecord: any, resellerUserId: string, tar
   }
   totalMarketplaceFee = Math.round(totalMarketplaceFee * 100) / 100;
 
-  const notesSummary = `Pedido via Mercado Livre #${mlOrderIdStr}. Taxas ML: R$ ${totalMarketplaceFee.toFixed(2)} | Custo Fornecedor: R$ ${totalSupplierCost.toFixed(2)} | Abate Carteira: R$ ${walletDeducted.toFixed(2)} | Pix 24h: R$ ${remainingPixAmount.toFixed(2)}`;
+  const remainingPixAmount = Number(orderRecord.pix_amount ?? 0);
+  const notesSummary = `Pedido via Mercado Livre #${mlOrderIdStr}. Taxas ML: R$ ${totalMarketplaceFee.toFixed(2)} | Custo Lojafy: R$ ${totalResellerCost.toFixed(2)} | Custo Fornecedor: R$ ${totalSupplierCost.toFixed(2)}`;
 
-  let finalStatus = 'Pedido Pago';
-  let finalPaymentStatus = 'paid';
-  let finalPaymentMethod = 'mercadolivre';
-
-  if (isDelivered) {
-    finalStatus = 'finalizado';
-    finalPaymentStatus = 'paid';
-    finalPaymentMethod = 'mercadolivre';
-  } else if (isShipped) {
-    finalStatus = 'enviado';
-    finalPaymentStatus = 'paid';
-    finalPaymentMethod = 'mercadolivre';
-  } else if (publicLabelUrl) {
-    finalStatus = (orderRecord.status === 'embalado' || orderRecord.status === 'enviado' || orderRecord.status === 'finalizado')
-      ? orderRecord.status
-      : 'Pedido Recebido';
-    finalPaymentStatus = 'paid';
-    finalPaymentMethod = 'mercadolivre';
-  } else if (isFullyPaid || wasAlreadyPaid || isMlOrderPaid) {
-    finalStatus = 'Ag Liberação de Etiqueta';
-    finalPaymentStatus = 'paid';
-    finalPaymentMethod = 'mercadolivre';
-  } else {
-    finalStatus = 'pendente';
-    finalPaymentStatus = 'pending';
-    finalPaymentMethod = 'pix';
+  const repairUpdate: Record<string, unknown> = {
+    tax_amount: totalMarketplaceFee,
+    ml_shipment_id: shipmentId ? String(shipmentId) : orderRecord.ml_shipment_id,
+    ml_label_url: publicLabelUrl,
+    tracking_code: trackingCode,
+    shipping_address: shippingAddressPayload,
+    has_shipping_file: !!publicLabelUrl,
+    notes: notesSummary,
+    updated_at: new Date().toISOString(),
+  };
+  // Custo só é recalculado antes de qualquer cobrança (pedido da esteira ainda sem débito/PIX,
+  // ex.: pendência por produto não vinculado). Pedidos antigos não entram na esteira por aqui.
+  if (
+    !isPaidToLojafy && totalResellerCost > 0 &&
+    orderRecord.fulfillment_amount != null &&
+    Number(orderRecord.wallet_deducted ?? 0) === 0 &&
+    !orderRecord.pix_qr_code
+  ) {
+    repairUpdate.fulfillment_amount = round2(totalResellerCost);
   }
 
-  await supabase
-    .from('orders')
-    .update({
-      status: finalStatus,
-      payment_status: finalPaymentStatus,
-      payment_method: finalPaymentMethod,
-      tax_amount: totalMarketplaceFee,
-      pix_qr_code: isFullyPaid || isDelivered || isShipped ? null : qrCode,
-      pix_qr_code_base64: isFullyPaid || isDelivered || isShipped ? null : qrCodeBase64,
-      payment_expires_at: isFullyPaid || isDelivered || isShipped ? null : pixExpiresAt,
-      payment_id: isDelivered || isShipped ? `ml_${mlOrderIdStr}` : (isFullyPaid ? `wallet_${orderRecord.order_number}` : (pixPaymentId || `ml_${mlOrderIdStr}`)),
-      ml_shipment_id: shipmentId ? String(shipmentId) : orderRecord.ml_shipment_id,
-      ml_label_url: publicLabelUrl,
-      tracking_code: trackingCode,
-      shipping_address: shippingAddressPayload,
-      has_shipping_file: !!publicLabelUrl,
-      notes: notesSummary,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', orderRecord.id);
+  await supabase.from('orders').update(repairUpdate).eq('id', orderRecord.id);
+
+  // Status só muda se o pedido não mudou durante o reparo (evita sobrescrever pagamento/cancelamento)
+  const originalStatus = orderRecord.status;
+  if (finalStatus !== originalStatus && finalStatus !== 'pendencia') {
+    await supabase.from('orders')
+      .update({ status: finalStatus, updated_at: new Date().toISOString() })
+      .eq('id', orderRecord.id)
+      .eq('status', originalStatus)
+      .eq('payment_status', orderRecord.payment_status);
+  }
 
   console.log(`✅ [ml-order-webhook] Pedido #${orderRecord.order_number} reparado! Status: ${finalStatus}, Custo: R$ ${totalSupplierCost}, Pix: R$ ${remainingPixAmount}, Etiqueta: ${!!publicLabelUrl}`);
 
@@ -1047,8 +991,8 @@ async function processSingleMlOrder(
   // 1. Idempotência antecipada: verificar se já existe pedido ATIVO por ml_order_id, payment_id ou notes
   const { data: existingOrders } = await supabase
     .from('orders')
-    .select('id, order_number, status, payment_status, ml_shipment_id, ml_order_id')
-    .or('payment_id.eq.ml_${mlOrderIdStr},ml_order_id.eq.${mlOrderIdStr},marketplace_order_id.eq.${mlOrderIdStr},notes.ilike.%#${mlOrderIdStr}%')
+    .select('id, order_number, status, payment_status, ml_shipment_id, ml_order_id, tracking_code')
+    .or(`payment_id.eq.ml_${mlOrderIdStr},ml_order_id.eq.${mlOrderIdStr},marketplace_order_id.eq.${mlOrderIdStr},notes.ilike.%#${mlOrderIdStr}%`)
     .or('is_archived.is.null,is_archived.eq.false')
     .order('created_at', { ascending: false })
     .limit(1);
@@ -1056,6 +1000,45 @@ async function processSingleMlOrder(
   if (existingOrders && existingOrders.length > 0) {
     const existingOrder = existingOrders[0];
     console.log(`[ml-order-webhook] Pedido ML #${mlOrderIdStr} já existe: #${existingOrder.order_number}`);
+
+    // Pedido já existe: a notificação pode ser um cancelamento no ML
+    const existingSeller = await findSellerForOrder(mlOrderIdStr, preferredUserId);
+    if (existingSeller?.mlOrder?.status === 'cancelled') {
+      const { data: fullOrder } = await supabase.from('orders').select('*').eq('id', existingOrder.id).maybeSingle();
+      const cancellation = fullOrder ? await handleMlCancellation(fullOrder, existingSeller.mlOrder) : null;
+      return {
+        success: true,
+        already_processed: true,
+        order_id: existingOrder.id,
+        order_number: existingOrder.order_number,
+        details: cancellation,
+      };
+    }
+
+    // Venda ainda não paga sem rastreio: grava o rastreio quando a remessa do ML o libera e
+    // confere se o parceiro já comprou essa etiqueta "por fora" (pedido manual pago).
+    if (existingOrder.status === 'pendente' && existingOrder.payment_status !== 'paid' && !existingOrder.tracking_code && existingSeller) {
+      const shipId = existingSeller.mlOrder?.shipping?.id ?? existingSeller.mlOrder?.shipping_id ?? existingOrder.ml_shipment_id;
+      if (shipId) {
+        try {
+          const shRes = await fetch(`https://api.mercadolibre.com/shipments/${shipId}`, {
+            headers: { 'Authorization': `Bearer ${existingSeller.accessToken}` },
+          });
+          const shData = shRes.ok ? await shRes.json() : null;
+          const tracking = shData?.tracking_number ?? shData?.tracking_id ?? null;
+          if (tracking) {
+            await supabase.from('orders').update({
+              tracking_code: String(tracking),
+              ml_shipment_id: String(shipId),
+            }).eq('id', existingOrder.id);
+            await flagIfPaidManualDuplicate(supabase, { id: existingOrder.id, tracking_code: String(tracking) });
+          }
+        } catch (e) {
+          console.warn(`[ml-order-webhook] Falha ao atualizar rastreio do pedido #${existingOrder.order_number}:`, e);
+        }
+      }
+    }
+
     return {
       success: true,
       already_processed: true,
@@ -1095,6 +1078,11 @@ async function processSingleMlOrder(
   if (checkExistingPack && checkExistingPack.length > 0) {
     const existingOrder = checkExistingPack[0];
     console.log(`[ml-order-webhook] Pedido ML #${displayRef} já existe no banco: #${existingOrder.order_number}`);
+    if (mlOrder.status === 'cancelled') {
+      const { data: fullOrder } = await supabase.from('orders').select('*').eq('id', existingOrder.id).maybeSingle();
+      const cancellation = fullOrder ? await handleMlCancellation(fullOrder, mlOrder) : null;
+      return { success: true, already_processed: true, order_id: existingOrder.id, order_number: existingOrder.order_number, details: cancellation };
+    }
     return {
       success: true,
       already_processed: true,
@@ -1122,6 +1110,11 @@ async function processSingleMlOrder(
     if (checkExistingShipment && checkExistingShipment.length > 0) {
       const existingOrder = checkExistingShipment[0];
       console.log(`[ml-order-webhook] Pedido ML com remessa #${shipmentId} já existe no banco: #${existingOrder.order_number}`);
+      if (mlOrder.status === 'cancelled') {
+        const { data: fullOrder } = await supabase.from('orders').select('*').eq('id', existingOrder.id).maybeSingle();
+        const cancellation = fullOrder ? await handleMlCancellation(fullOrder, mlOrder) : null;
+        return { success: true, already_processed: true, order_id: existingOrder.id, order_number: existingOrder.order_number, details: cancellation };
+      }
       return {
         success: true,
         already_processed: true,
@@ -1285,83 +1278,12 @@ async function processSingleMlOrder(
   const { data: orderNumData } = await supabase.rpc('generate_order_number');
   const orderNumber = (orderNumData as string) || String(Date.now()).slice(-8);
 
-  // Lógica financeira: Carteira + Pix
-  let { data: wallet } = await supabase
-    .from('wallets')
-    .select('id, saldo')
-    .eq('user_id', resellerUserId)
-    .maybeSingle();
+  // O valor devido pelo parceiro é o custo do produto na Lojafy (totalResellerCost)
+  const amountToCharge = round2(totalResellerCost > 0 ? totalResellerCost : totalSupplierCost);
 
-  if (!wallet) {
-    const { data: newWallet } = await supabase
-      .from('wallets')
-      .insert({ user_id: resellerUserId, saldo: 0 })
-      .select('id, saldo')
-      .single();
-    wallet = newWallet;
-  }
-
-  const currentWalletBalance = Number(wallet?.saldo ?? 0);
-  const walletDebt = currentWalletBalance < 0 ? Math.round(Math.abs(currentWalletBalance) * 100) / 100 : 0;
-  let walletDeducted = 0;
-  let remainingPixAmount = 0;
-  let isFullyPaid = false;
-
-  // O valor devido pelo vendedor é o custo do produto na Lojafy (totalResellerCost, ex: R$ 6,90)
-  const amountToCharge = totalResellerCost > 0 ? totalResellerCost : totalSupplierCost;
-
-  if (amountToCharge <= 0) {
-    isFullyPaid = false;
-    remainingPixAmount = 0;
-    walletDeducted = 0;
-  } else if (currentWalletBalance >= amountToCharge) {
-    walletDeducted = amountToCharge;
-    remainingPixAmount = 0;
-    isFullyPaid = true;
-  } else if (currentWalletBalance > 0 && currentWalletBalance < amountToCharge) {
-    walletDeducted = currentWalletBalance;
-    remainingPixAmount = Math.round((amountToCharge - currentWalletBalance) * 100) / 100;
-    isFullyPaid = false;
-  } else {
-    walletDeducted = 0;
-    remainingPixAmount = Math.round((amountToCharge + walletDebt) * 100) / 100;
-    isFullyPaid = false;
-  }
-
-  console.log('[ml-order-webhook] Finanças do Fulfillment:', {
-    totalResellerCost,
-    totalSupplierCost,
-    amountToCharge,
-    currentWalletBalance,
-    walletDeducted,
-    remainingPixAmount,
-    isFullyPaid,
-  });
-
-  let qrCode: string | null = null;
-  let qrCodeBase64: string | null = null;
-  let pixPaymentId: string | null = null;
-  let pixExpiresAt: string | null = null;
-
-  if (remainingPixAmount > 0) {
-    const pixResult = await generatePix24h({
-      orderNumber,
-      amount: remainingPixAmount,
-      description: `Fulfillment Pedido ML #${mlOrderIdStr} (Ped. #${orderNumber})`,
-      resellerUserId,
-      resellerProfile,
-      resellerEmail,
-      items: compiledItems,
-      mlOrderId: mlOrderIdStr,
-      walletDeducted,
-      totalCost: amountToCharge,
-    });
-
-    qrCode = pixResult.qrCode;
-    qrCodeBase64 = pixResult.qrCodeBase64;
-    pixPaymentId = pixResult.paymentId;
-    pixExpiresAt = pixResult.expiresAt;
-  }
+  // Itens sem produto vinculado ao catálogo: o pedido vai para pendência (sem cobrar e
+  // sem liberar ao fornecedor). Nunca usar um produto "qualquer" como substituto.
+  const unmappedItems = compiledItems.filter((i) => !i.productId);
 
   const shippingAddressPayload = {
     name: buyerName,
@@ -1392,8 +1314,10 @@ async function processSingleMlOrder(
   }
   totalMarketplaceFee = Math.round(totalMarketplaceFee * 100) / 100;
 
-  const notesSummary = `Pedido via Mercado Livre #${displayRef} (ML Order #${realOrderIdStr}). Taxas ML: R$ ${totalMarketplaceFee.toFixed(2)} | Custo Lojafy: R$ ${totalResellerCost.toFixed(2)} | Custo Fornecedor: R$ ${totalSupplierCost.toFixed(2)} | Abate Carteira: R$ ${walletDeducted.toFixed(2)} | Pix 24h: R$ ${remainingPixAmount.toFixed(2)}`;
+  const notesSummary = `Pedido via Mercado Livre #${displayRef} (ML Order #${realOrderIdStr}). Taxas ML: R$ ${totalMarketplaceFee.toFixed(2)} | Custo Lojafy: R$ ${totalResellerCost.toFixed(2)} | Custo Fornecedor: R$ ${totalSupplierCost.toFixed(2)}`;
 
+  // O pedido nasce SEMPRE pendente. A cobrança (carteira/PIX) só acontece depois que
+  // os itens estiverem gravados — é isso que garante o fulfillment do fornecedor.
   const { data: newOrder, error: orderError } = await supabase
     .from('orders')
     .insert({
@@ -1402,17 +1326,16 @@ async function processSingleMlOrder(
       order_number: orderNumber,
       total_amount: totalOrderAmount,
       tax_amount: totalMarketplaceFee,
-      payment_method: isFullyPaid ? 'wallet' : 'pix',
-      payment_status: isFullyPaid ? 'paid' : 'pending',
-      status: isFullyPaid ? 'recebido' : 'pendente',
-      payment_id: isFullyPaid ? `wallet_${orderNumber}` : (pixPaymentId || `ml_${displayRef}`),
+      payment_method: 'pix',
+      payment_status: 'pending',
+      status: 'pendente',
+      payment_id: `ml_${displayRef}`,
       external_reference: `ml_pay_${orderNumber}`,
-      pix_qr_code: qrCode,
-      pix_qr_code_base64: qrCodeBase64,
-      payment_expires_at: isFullyPaid ? null : pixExpiresAt,
       ml_order_id: displayRef,
       shipping_address: shippingAddressPayload,
       notes: notesSummary,
+      fulfillment_amount: amountToCharge,
+      wallet_deducted: 0,
     })
     .select('id, order_number')
     .single();
@@ -1449,42 +1372,13 @@ async function processSingleMlOrder(
 
   const orderId = newOrder.id;
 
-  if (walletDeducted > 0 && wallet) {
-    const newWalletBalance = Math.round((currentWalletBalance - walletDeducted) * 100) / 100;
-    await supabase
-      .from('wallets')
-      .update({ saldo: newWalletBalance, updated_at: new Date().toISOString() })
-      .eq('id', wallet.id);
-
-    await supabase.from('wallet_transactions').insert({
-      wallet_id: wallet.id,
-      tipo: 'pagamento_pedido',
-      valor: walletDeducted,
-      taxa: 0,
-      valor_pago: walletDeducted,
-      saldo_anterior: currentWalletBalance,
-      saldo_posterior: newWalletBalance,
-      descricao: isFullyPaid
-        ? `Pagamento integral de pedido Mercado Livre #${mlOrderIdStr}`
-        : `Abate parcial via carteira para pedido Mercado Livre #${mlOrderIdStr} (Pix restante: R$ ${remainingPixAmount.toFixed(2)})`,
-      referencia_tipo: 'order',
-      referencia_id: orderId,
-      status: 'completed',
-    });
-  }
-
-  // Inserir itens do pedido
-  let fallbackProductId: string | null = null;
-  const { data: anyProduct } = await supabase.from('products').select('id').limit(1).maybeSingle();
-  fallbackProductId = anyProduct?.id ?? null;
-
+  // Itens do pedido (somente produtos vinculados) — erros são verificados
+  const itemErrors: string[] = [];
   for (const item of compiledItems) {
-    const targetProductId = item.productId || fallbackProductId;
-    if (!targetProductId) continue;
-
-    await supabase.from('order_items').insert({
+    if (!item.productId) continue;
+    const { error: itemErr } = await supabase.from('order_items').insert({
       order_id: orderId,
-      product_id: targetProductId,
+      product_id: item.productId,
       quantity: item.quantity,
       unit_price: item.unitPrice,
       total_price: Math.round(item.unitPrice * item.quantity * 100) / 100,
@@ -1503,14 +1397,13 @@ async function processSingleMlOrder(
         image_url: item.imageUrl,
       },
     });
+    if (itemErr) itemErrors.push(`${item.name}: ${itemErr.message}`);
   }
 
   await supabase.from('order_status_history').insert({
     order_id: orderId,
-    status: isFullyPaid ? 'recebido' : 'pendente',
-    notes: isFullyPaid
-      ? `Pedido ML #${displayRef} pago com sucesso via carteira — liberado para preparação de envio`
-      : `Pedido ML #${displayRef} recebido — aguardando pagamento Pix de fulfillment (24h)`,
+    status: 'pendente',
+    notes: `Pedido ML #${displayRef} recebido (custo Lojafy R$ ${amountToCharge.toFixed(2)}).`,
   });
 
   let publicLabelUrl: string | null = null;
@@ -1585,47 +1478,52 @@ async function processSingleMlOrder(
     }
   }
 
-  // Disparar webhook de novo pedido criado (order.created)
-  try {
-    console.log(`[ml-order-webhook] Disparando webhook order.created para pedido ${orderId}`);
-    await supabase.functions.invoke('dispatch-webhook', {
-      body: {
-        event_type: 'order.created',
-        order_id: orderId,
+  // Pendência (exige ação do admin) ou cobrança automática
+  let settlement: { status: string; wallet_deducted?: number; pix_amount?: number } = { status: 'skipped' };
+  if (unmappedItems.length > 0 || itemErrors.length > 0) {
+    await flagOrderPendencia(
+      supabase,
+      orderId,
+      unmappedItems.length > 0 ? 'produto_nao_mapeado' : 'falha_itens',
+      {
+        itens_nao_mapeados: unmappedItems.map((i) => ({ titulo: i.name, sku: i.sku, ml_item_id: i.mlItemId, quantidade: i.quantity })),
+        erros: itemErrors,
       },
+      unmappedItems.length > 0 ? 'Venda ML com produto não vinculado ao catálogo' : 'Falha ao gravar itens do pedido',
+    );
+    settlement = { status: 'pendencia' };
+  } else if (await flagIfPaidManualDuplicate(supabase, { id: orderId, tracking_code: trackingCode })) {
+    // Parceiro já comprou esta venda pelo checkout com a mesma etiqueta: não cobrar de novo
+    settlement = { status: 'pendencia' };
+  } else {
+    try {
+      settlement = await settleMlOrder(orderId);
+    } catch (settleErr: any) {
+      console.error('[ml-order-webhook] Falha na cobrança do pedido:', settleErr);
+      await flagOrderPendencia(supabase, orderId, 'falha_cobranca', { erro: settleErr?.message || String(settleErr) },
+        'Falha ao cobrar o pedido (carteira/PIX)');
+      settlement = { status: 'pendencia' };
+    }
+  }
+
+  // order.created (contrato existente com o CRM) — já com PIX e etiqueta quando houver
+  try {
+    await supabase.functions.invoke('dispatch-webhook', {
+      body: { event_type: 'order.created', order_id: orderId },
     });
   } catch (whErr) {
     console.warn('[ml-order-webhook] Falha não bloqueante ao disparar webhook order.created:', whErr);
-  }
-
-  // Notificação in-app para o revendedor
-  if (resellerUserId) {
-    const title = isFullyPaid
-      ? '🛒 Pedido ML pago via Carteira!'
-      : '⚡ Novo pedido ML: Pague o Pix de fulfillment!';
-
-    const message = isFullyPaid
-      ? `Pedido #${newOrder.order_number} (ML #${mlOrderIdStr}) teve o custo de R$ ${totalSupplierCost.toFixed(2)} pago com sua carteira. A etiqueta foi liberada para o fornecedor!`
-      : `Pedido #${newOrder.order_number} (ML #${mlOrderIdStr}) recebido! Custo do fornecedor: R$ ${totalSupplierCost.toFixed(2)}${walletDeducted > 0 ? ` (R$ ${walletDeducted.toFixed(2)} abatido da carteira)` : ''}. Pague o Pix restante de R$ ${remainingPixAmount.toFixed(2)} em até 24h para liberar o envio.`;
-
-    await supabase.from('notifications').insert({
-      user_id: resellerUserId,
-      title,
-      message,
-      type: isFullyPaid ? 'order_paid' : 'payment_pending',
-      action_url: '/reseller/pedidos',
-      action_label: 'Ver Pedido',
-    });
   }
 
   return {
     success: true,
     order_id: orderId,
     order_number: newOrder.order_number,
-    is_fully_paid: isFullyPaid,
-    wallet_deducted: walletDeducted,
-    pix_amount_required: remainingPixAmount,
+    is_fully_paid: settlement.status === 'paid',
+    wallet_deducted: settlement.wallet_deducted ?? 0,
+    pix_amount_required: settlement.pix_amount ?? 0,
     has_shipping_label: !!publicLabelUrl,
+    details: { settlement: settlement.status },
   };
 }
 
@@ -1940,11 +1838,12 @@ async function syncPendingLabels(options?: { resellerUserId?: string; orderId?: 
       }
 
       // Lógica de avanço de status
-      const isPaid = ord.payment_status === 'paid' || ord.status === 'pago';
       let nextStatus = ord.status;
 
-      if (isPaid && (ord.status === 'pago' || ord.status === 'pendente')) {
-        nextStatus = 'recebido'; // Pedido Pago > Aguardando Envio
+      // Etiqueta liberada: pago -> "aguardando recebimento da expedição" (status 'pago').
+      // "recebido" só quando o fornecedor confirma o recebimento.
+      if (ord.payment_status === 'paid' && ['ag_liberacao_etiqueta', 'Ag Liberação de Etiqueta', 'pendente'].includes(ord.status)) {
+        nextStatus = 'pago';
         advancedToPaid++;
       }
 
@@ -1965,7 +1864,7 @@ async function syncPendingLabels(options?: { resellerUserId?: string; orderId?: 
       await supabase.from('order_status_history').insert({
         order_id: ord.id,
         status: nextStatus,
-        notes: isPaid
+        notes: ord.payment_status === 'paid'
           ? `Etiqueta sincronizada automaticamente do Mercado Livre. Pedido pago e pronto para separação/envio.`
           : `Etiqueta sincronizada automaticamente do Mercado Livre. Aguardando confirmação do pagamento Pix do revendedor.`,
       });
@@ -2012,12 +1911,619 @@ async function syncPendingLabels(options?: { resellerUserId?: string; orderId?: 
   };
 }
 
+// =============================================================================
+// Esteira fechada de pedidos ML — helpers
+// =============================================================================
+
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const moneyBR = (v: number) => Number(v || 0).toFixed(2).replace('.', ',');
+
+async function isSuperAdminRequest(req: Request): Promise<boolean> {
+  const auth = req.headers.get('authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) return false;
+  try {
+    const { data } = await supabase.auth.getUser(auth.slice(7));
+    if (!data?.user?.id) return false;
+    const { data: prof } = await supabase.from('profiles').select('role').eq('user_id', data.user.id).maybeSingle();
+    return prof?.role === 'super_admin';
+  } catch {
+    return false;
+  }
+}
+
+/** Integrações candidatas para uma notificação: primeiro a conta dona (ml_user_id), senão todas. */
+async function getIntegrationsForNotification(mlUserId?: string | number | null) {
+  const cols = 'user_id, ml_user_id, access_token, refresh_token, expires_at';
+  if (mlUserId) {
+    const { data: own } = await supabase
+      .from('mercadolivre_integrations')
+      .select(cols)
+      .eq('is_active', true)
+      .eq('ml_user_id', String(mlUserId));
+    if (own && own.length > 0) return own;
+  }
+  const { data: all } = await supabase.from('mercadolivre_integrations').select(cols).eq('is_active', true);
+  return all ?? [];
+}
+
+async function findOrderByMlRef(ref: string) {
+  const { data } = await supabase
+    .from('orders')
+    .select('*')
+    .or(`ml_order_id.eq.${ref},marketplace_order_id.eq.${ref},notes.ilike.%#${ref}%`)
+    .or('is_archived.is.null,is_archived.eq.false')
+    .order('created_at', { ascending: false })
+    .limit(1);
+  return data?.[0] ?? null;
+}
+
+const MAX_EVENT_ATTEMPTS = 6;
+const RETRY_DELAYS_MIN = [2, 5, 15, 30, 60, 120];
+
+/** Processa uma notificação registrada em ml_webhook_events e atualiza o status dela. */
+async function runLoggedNotification(eventId: string, body: any) {
+  const { data: evRow } = await supabase.from('ml_webhook_events').select('attempts').eq('id', eventId).maybeSingle();
+  const attempts = Number(evRow?.attempts ?? 0) + 1;
+  await supabase.from('ml_webhook_events').update({ status: 'processing', attempts }).eq('id', eventId);
+
+  let result: any;
+  let errorText: string | null = null;
+  try {
+    result = await handleMlNotification(body);
+    if (result && result.success === false) errorText = String(result.error ?? 'Falha no processamento');
+  } catch (err: any) {
+    errorText = err?.message || String(err);
+    result = { success: false, error: errorText };
+  }
+
+  const notPaidYet = !!result?.error && String(result.error).includes('ainda não está pago');
+  let status: string;
+  let nextRetry: string | null = null;
+  if (!errorText || notPaidYet) {
+    status = notPaidYet || result?.ignored_topic ? 'ignored' : 'processed';
+  } else if (attempts < MAX_EVENT_ATTEMPTS) {
+    status = 'retry';
+    nextRetry = new Date(Date.now() + (RETRY_DELAYS_MIN[attempts - 1] ?? 120) * 60_000).toISOString();
+  } else {
+    status = 'failed';
+  }
+
+  await supabase.from('ml_webhook_events').update({
+    status,
+    last_error: notPaidYet ? null : errorText,
+    result,
+    order_id: typeof result?.order_id === 'string' ? result.order_id : null,
+    next_retry_at: nextRetry,
+    processed_at: new Date().toISOString(),
+  }).eq('id', eventId);
+
+  if (status === 'failed') {
+    await enqueueAdminAlert(supabase, {
+      titulo: 'Notificação do Mercado Livre falhou após várias tentativas',
+      orderId: typeof result?.order_id === 'string' ? result.order_id : null,
+      numeroPedidoMl: String(body?.resource ?? ''),
+      detalhes: `Tópico: ${body?.topic}\nRecurso: ${body?.resource}\nTentativas: ${attempts}\nErro: ${errorText}`,
+      dedupeKey: `ml-event-failed:${eventId}`,
+    });
+  }
+  return result;
+}
+
+/** Roteia uma notificação do ML (orders_v2, shipments, claims). Retorna objeto (não Response). */
+async function handleMlNotification(body: any): Promise<any> {
+  const { topic, resource, user_id: mlUserId, seller_id: sellerId } = body;
+  const ownerId = mlUserId || sellerId || null;
+
+  if (topic === 'shipments') {
+    const m = String(resource).match(/\/shipments\/(\d+)/);
+    if (!m) return { ok: true, ignored_topic: 'shipments_invalid_resource' };
+    const shipmentId = m[1];
+
+    for (const intg of await getIntegrationsForNotification(ownerId)) {
+      try {
+        const token = await getValidTokenForIntegration(intg);
+        const shRes = await fetch(`https://api.mercadolibre.com/shipments/${shipmentId}`, {
+          headers: { 'Authorization': `Bearer ${token}` },
+        });
+        if (!shRes.ok) continue;
+        const shData = await shRes.json();
+        if (shData.order_id) {
+          console.log(`[ml-order-webhook] Shipment #${shipmentId} pertence ao pedido ML #${shData.order_id}`);
+          return await processSingleMlOrder(String(shData.order_id), intg.user_id);
+        }
+      } catch (e) {
+        console.warn('[ml-order-webhook] Erro ao consultar shipment:', e);
+      }
+    }
+    return { ok: true, shipment_handled: false };
+  }
+
+  if (topic === 'claims') {
+    const m = String(resource).match(/\/claims\/(\d+)/);
+    if (!m) return { ok: true, ignored_topic: 'claims_invalid_resource' };
+    const claimId = m[1];
+
+    for (const intg of await getIntegrationsForNotification(ownerId)) {
+      try {
+        const token = await getValidTokenForIntegration(intg);
+        const clRes = await fetch(`https://api.mercadolibre.com/v1/claims/${claimId}`, {
+          headers: { 'Authorization': `Bearer ${token}` },
+        });
+        if (!clRes.ok) continue;
+        const claimData = await clRes.json();
+        const mlOrderId = claimData.resource_id ? String(claimData.resource_id) : null;
+        if (!mlOrderId) continue;
+
+        const ord = await findOrderByMlRef(mlOrderId);
+        if (!ord) {
+          return { ok: true, claim_handled: false, reason: 'pedido_nao_encontrado', ml_order_id: mlOrderId };
+        }
+        if (['devolucao_andamento', 'cancelado', 'cancelled'].includes(ord.status)) {
+          return { ok: true, claim_handled: true, already: true, order_id: ord.id };
+        }
+
+        const claimReason = claimData.reason_id || claimData.type || 'Devolução/Reclamação iniciada no Mercado Livre';
+        await supabase.from('orders').update({
+          status: 'devolucao_andamento',
+          devolucao_motivo: claimReason,
+          devolucao_iniciada_em: new Date().toISOString(),
+        }).eq('id', ord.id);
+
+        const { data: existingTicket } = await supabase
+          .from('order_tickets')
+          .select('id')
+          .eq('order_id', ord.id)
+          .limit(1);
+        if (!existingTicket || existingTicket.length === 0) {
+          await supabase.from('order_tickets').insert({
+            order_id: ord.id,
+            ticket_number: `ML-CLAIM-${claimId}`,
+            tipo: 'reembolso',
+            status: 'aberto',
+            reason: `[MERCADO LIVRE] Devolução/Reclamação aberta no ML (#${claimId}): ${claimReason}`,
+            customer_id: ord.reseller_id,
+            reseller_id: ord.reseller_id,
+          });
+        }
+
+        await supabase.from('order_status_history').insert({
+          order_id: ord.id,
+          status: 'devolucao_andamento',
+          notes: `Reclamação/Devolução detectada via Mercado Livre (#${claimId}). Pedido transferido automaticamente para Ocorrências.`,
+        });
+
+        await enqueueAdminAlert(supabase, {
+          titulo: 'Reclamação/devolução aberta no Mercado Livre',
+          orderId: ord.id,
+          numeroPedido: ord.order_number,
+          numeroPedidoMl: mlOrderId,
+          detalhes: `Reclamação #${claimId}: ${claimReason}\nStatus anterior do pedido: ${ord.status}\nPagamento Lojafy: ${ord.payment_status}`,
+          dedupeKey: `${ord.id}:claim:${claimId}`,
+        });
+
+        return { ok: true, claim_handled: true, ml_order_id: mlOrderId, order_id: ord.id };
+      } catch (clErr) {
+        console.warn('[ml-order-webhook] Erro ao processar claim:', clErr);
+      }
+    }
+    return { ok: true, claim_handled: false };
+  }
+
+  if (topic !== 'orders_v2' && topic !== 'orders') {
+    return { ok: true, ignored_topic: topic };
+  }
+
+  const orderIdMatch = String(resource).match(/\/orders\/(\d+)/);
+  if (!orderIdMatch) return { ok: true, ignored_topic: 'orders_invalid_resource' };
+
+  return await processSingleMlOrder(orderIdMatch[1], ownerId);
+}
+
+/** Valor que o parceiro paga à Lojafy pelo pedido (custo de fulfillment). */
+function getChargedAmount(order: any): number {
+  const stored = Number(order.fulfillment_amount ?? 0);
+  if (stored > 0) return stored;
+  const m = typeof order.notes === 'string' ? order.notes.match(/Custo Lojafy:\s*R\$\s*([0-9.,]+)/i) : null;
+  return m ? Number(m[1].replace(',', '.')) : 0;
+}
+
+const SHIPPED_STATUSES = ['enviado', 'finalizado', 'Pedido Enviado', 'Finalizado', 'devolucao_andamento'];
+
+/**
+ * Venda cancelada no Mercado Livre:
+ *  - não pago: cancela, invalida PIX, estorna abatimento parcial da carteira;
+ *  - pago e não enviado: cancela fulfillments, estorna o valor pago na carteira, avisa fornecedor;
+ *  - já enviado: fluxo de devolução (sem estorno automático) + alerta admin.
+ */
+async function handleMlCancellation(order: any, mlOrder: any, depth = 0): Promise<any> {
+  if (['cancelado', 'cancelled'].includes(order.status)) {
+    // Venda resolvida como duplicada: quem segue é o pedido manual pago com a mesma etiqueta.
+    // Se o ML cancelar a venda, esse pedido manual não pode ser enviado.
+    if (String(order.cancelamento_motivo ?? '').startsWith('Duplicado do pedido manual')) {
+      await enqueueAdminAlert(supabase, {
+        titulo: 'Venda ML cancelada — verificar o pedido manual vinculado',
+        orderId: order.id,
+        numeroPedido: order.order_number,
+        numeroPedidoMl: order.ml_order_id,
+        detalhes: `O Mercado Livre cancelou esta venda. Ela tinha sido tratada como duplicada (${order.cancelamento_motivo}). Bloqueie o envio e estorne o pedido manual, se ainda não foi enviado.`,
+        dedupeKey: `${order.id}:ml-cancel-after-duplicate`,
+      });
+    }
+    return { cancellation: 'already_canceled' };
+  }
+
+  const reason = mlOrder?.cancel_detail?.description || mlOrder?.cancel_detail?.code || 'Venda cancelada no Mercado Livre';
+  const now = new Date().toISOString();
+
+  if (SHIPPED_STATUSES.includes(order.status)) {
+    if (order.status !== 'devolucao_andamento') {
+      await supabase.from('orders').update({
+        status: 'devolucao_andamento',
+        devolucao_motivo: reason,
+        devolucao_iniciada_em: now,
+      }).eq('id', order.id);
+      await supabase.from('order_status_history').insert({
+        order_id: order.id,
+        status: 'devolucao_andamento',
+        notes: `Venda cancelada no ML após o envio (${reason}). Tratar devolução.`,
+      });
+    }
+    await enqueueAdminAlert(supabase, {
+      titulo: 'Venda cancelada no ML após o envio — tratar devolução',
+      orderId: order.id,
+      numeroPedido: order.order_number,
+      numeroPedidoMl: order.ml_order_id,
+      detalhes: `Motivo: ${reason}\nStatus do pedido: ${order.status}\nO estorno ao parceiro deve ser feito após o recebimento da devolução.`,
+      dedupeKey: `${order.id}:ml-cancel-after-ship`,
+    });
+    return { cancellation: 'return_flow' };
+  }
+
+  const wasPaid = order.payment_status === 'paid';
+  const refund = round2(wasPaid ? getChargedAmount(order) : Number(order.wallet_deducted ?? 0));
+
+  const { data: canceledRow, error: cancelErr } = await supabase.from('orders').update({
+    status: 'cancelado',
+    payment_status: wasPaid ? 'refunded' : 'failed',
+    cancelado_em: now,
+    cancelamento_motivo: reason,
+    pix_qr_code: null,
+    pix_qr_code_base64: null,
+    payment_expires_at: null,
+    ...(refund > 0 ? { reembolsado_em: now, valor_reembolso: refund } : {}),
+    updated_at: now,
+  })
+    .eq('id', order.id)
+    .eq('payment_status', order.payment_status) // pagamento confirmado no meio do caminho? reavalia
+    .select('id')
+    .maybeSingle();
+
+  if (cancelErr) throw new Error(`Falha ao cancelar pedido #${order.order_number}: ${cancelErr.message}`);
+  if (!canceledRow) {
+    if (depth >= 1) throw new Error(`Pedido #${order.order_number} mudou durante o cancelamento`);
+    const { data: fresh } = await supabase.from('orders').select('*').eq('id', order.id).maybeSingle();
+    return fresh ? await handleMlCancellation(fresh, mlOrder, depth + 1) : { cancellation: 'order_missing' };
+  }
+
+  if (wasPaid) {
+    const { data: ffs } = await supabase
+      .from('supplier_fulfillments')
+      .select('id, status, supplier_user_id')
+      .eq('order_id', order.id);
+    for (const f of ffs || []) {
+      if (['cancelled', 'shipped', 'in_transit', 'delivered', 'returned'].includes(f.status)) continue;
+      const { error: fErr } = await supabase
+        .from('supplier_fulfillments')
+        .update({ status: 'cancelled', notes: `Cancelado: ${reason}` })
+        .eq('id', f.id);
+      if (fErr) console.warn('[ml-order-webhook] Falha ao cancelar fulfillment:', fErr);
+      if (f.supplier_user_id) {
+        await supabase.from('notifications').insert({
+          user_id: f.supplier_user_id,
+          title: '❌ Pedido cancelado — não enviar',
+          message: `O pedido #${order.order_number} foi cancelado no Mercado Livre. Não separe/envie este pedido.`,
+          type: 'order_canceled',
+          action_url: '/supplier/pedidos',
+          action_label: 'Ver Pedidos',
+        });
+      }
+    }
+  }
+
+  await supabase.from('order_status_history').insert({
+    order_id: order.id,
+    status: 'cancelado',
+    notes: `Venda cancelada no Mercado Livre (${reason}).${refund > 0 ? ` Estorno de R$ ${refund.toFixed(2)} na carteira.` : ''}`,
+  });
+
+  if (refund > 0) {
+    const { error: crErr } = await supabase.rpc('ml_wallet_credit_for_order', {
+      p_user_id: order.reseller_id || order.user_id,
+      p_order_id: order.id,
+      p_amount: refund,
+      p_referencia_tipo: 'estorno_cancelamento_ml',
+      p_descricao: `Estorno — venda cancelada no Mercado Livre — Pedido #${order.order_number}`,
+    });
+    if (crErr) {
+      console.error('[ml-order-webhook] Falha no estorno do cancelamento:', crErr);
+      await enqueueAdminAlert(supabase, {
+        titulo: 'Falha ao estornar pedido cancelado',
+        orderId: order.id,
+        numeroPedido: order.order_number,
+        numeroPedidoMl: order.ml_order_id,
+        detalhes: `Valor: R$ ${refund.toFixed(2)}\nErro: ${crErr.message}`,
+        dedupeKey: `${order.id}:refund-fail`,
+      });
+    }
+  }
+
+  await notifyMlOrder(supabase, order.id, 'canceled', {
+    extraVars: { valor_estornado: moneyBR(refund), motivo: reason },
+  });
+
+  return { cancellation: wasPaid ? 'paid_refunded' : 'unpaid_canceled', refund };
+}
+
+/** Custo Lojafy calculado a partir dos itens (pedidos antigos sem fulfillment_amount). */
+async function legacyResellerCost(order: any): Promise<number> {
+  const { data: orderItems } = await supabase.from('order_items').select('*').eq('order_id', order.id);
+  let total = 0;
+  for (const it of orderItems || []) {
+    let itemPrice = 0;
+    if (it.product_id) {
+      const { data: p } = await supabase.from('products').select('price, cost_price').eq('id', it.product_id).maybeSingle();
+      if (p?.price && Number(p.price) > 0) itemPrice = Number(p.price);
+      else if (p?.cost_price && Number(p.cost_price) > 0) itemPrice = Number(p.cost_price);
+    }
+    if (itemPrice <= 0) {
+      const snap = it.product_snapshot || {};
+      itemPrice = Number(snap.price || snap.reseller_price || it.supplier_unit_cost || snap.cost_price || 0);
+    }
+    total += round2(itemPrice * Number(it.quantity || 1));
+  }
+  total = round2(total);
+  if (total <= 0) total = getChargedAmount(order);
+  return total;
+}
+
+/**
+ * Garante um PIX válido para um pedido ML pendente (reaproveita o vigente se ainda
+ * válido e com o valor correto). Nunca gera PIX para pedido pago/cancelado/em pendência.
+ */
+async function ensureOrderPix(orderId: string, opts: { force?: boolean; notifyRegenerated?: boolean } = {}) {
+  const { data: order } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
+  if (!order) return { success: false, error: 'Pedido não encontrado.' };
+  if (order.payment_status === 'paid') return { success: false, already_paid: true, error: 'Este pedido já está pago.' };
+  if (['cancelado', 'cancelled'].includes(order.status)) return { success: false, error: 'Este pedido foi cancelado.' };
+  if (order.status === 'pendencia') {
+    return { success: false, error: 'Pedido em análise pela equipe Lojafy. Você será avisado assim que for liberado para pagamento.' };
+  }
+
+  let base = Number(order.fulfillment_amount ?? 0);
+  if (base <= 0) base = await legacyResellerCost(order);
+  const walletDeducted = Number(order.wallet_deducted ?? 0);
+
+  const resellerId = order.reseller_id || order.user_id;
+  const { data: w } = await supabase.from('wallets').select('saldo').eq('user_id', resellerId).maybeSingle();
+  const walletDebt = w && Number(w.saldo) < 0 ? round2(Math.abs(Number(w.saldo))) : 0;
+  const amount = round2(Math.max(base - walletDeducted, 0) + walletDebt);
+
+  if (amount <= 0) return { success: false, error: 'Não há valor a cobrar neste pedido.' };
+
+  const isExpired = !order.payment_expires_at || new Date(order.payment_expires_at).getTime() <= Date.now();
+  const amountStr = amount.toFixed(2);
+  const amountTag = `54${String(amountStr.length).padStart(2, '0')}${amountStr}`;
+  const pixHasWrongAmount = !!order.pix_qr_code && !order.pix_qr_code.includes(amountTag);
+
+  if (order.pix_qr_code && !opts.force && !isExpired && !pixHasWrongAmount) {
+    return {
+      success: true,
+      reused: true,
+      pix_qr_code: order.pix_qr_code,
+      pix_qr_code_base64: order.pix_qr_code_base64,
+      payment_expires_at: order.payment_expires_at,
+      amount,
+      order_cost: base,
+      wallet_debt: walletDebt,
+    };
+  }
+
+  // Já houve cobrança antes (inclusive tentativa sem QR): o próximo PIX é uma "regeneração"
+  const hadPix = !!order.pix_qr_code || Number(order.pix_amount ?? 0) > 0;
+  const { data: resellerProfile } = await supabase.from('profiles').select('first_name, last_name, cpf, phone').eq('user_id', resellerId).maybeSingle();
+  let resellerEmail: string | null = null;
+  try {
+    const { data: authUser } = await supabase.auth.admin.getUserById(resellerId);
+    resellerEmail = authUser?.user?.email ?? null;
+  } catch { /* sem e-mail */ }
+  const { data: orderItems } = await supabase.from('order_items').select('product_id, quantity, supplier_unit_cost, product_snapshot').eq('order_id', orderId);
+
+  const description = walletDebt > 0
+    ? `Fulfillment Pedido #${order.order_number} (Pedido R$ ${(base - walletDeducted).toFixed(2)} + Débito Carteira R$ ${walletDebt.toFixed(2)})`
+    : `Fulfillment Pedido ML #${order.ml_order_id ?? ''} (Ped. #${order.order_number})`;
+
+  const pixRes = await generatePix24h({
+    orderNumber: order.order_number,
+    amount,
+    description,
+    resellerUserId: resellerId,
+    resellerProfile,
+    resellerEmail,
+    items: (orderItems || []).map((i: any) => ({
+      productId: i.product_id,
+      name: i.product_snapshot?.name || 'Produto',
+      quantity: Number(i.quantity || 1),
+      costPrice: Number(i.product_snapshot?.price ?? i.supplier_unit_cost ?? 0),
+    })),
+    mlOrderId: order.ml_order_id || order.order_number,
+    walletDeducted,
+    totalCost: base,
+  });
+
+  const now = new Date().toISOString();
+  const update: Record<string, unknown> = {
+    pix_qr_code: pixRes.qrCode,
+    pix_qr_code_base64: pixRes.qrCodeBase64,
+    // Sem QR: vencimento imediato para o cron tentar de novo no próximo ciclo
+    payment_expires_at: pixRes.qrCode ? pixRes.expiresAt : now,
+    payment_method: 'pix',
+    pix_amount: amount,
+    fulfillment_amount: base,
+    updated_at: now,
+  };
+  if (pixRes.paymentId && !String(pixRes.paymentId).startsWith('ml_pix_')) update.payment_id = String(pixRes.paymentId);
+  const regenCount = Number(order.pix_regenerated_count ?? 0) + (hadPix ? 1 : 0);
+  if (hadPix) update.pix_regenerated_count = regenCount;
+
+  await supabase.from('orders').update(update).eq('id', orderId).neq('payment_status', 'paid');
+
+  if (!pixRes.qrCode) {
+    await enqueueAdminAlert(supabase, {
+      titulo: 'Falha ao gerar PIX do pedido',
+      orderId,
+      numeroPedido: order.order_number,
+      numeroPedidoMl: order.ml_order_id,
+      detalhes: `n8n e Mercado Pago falharam ao gerar o PIX de R$ ${amount.toFixed(2)}. O sistema tentará novamente a cada 10 minutos.`,
+      dedupeKey: `${orderId}:pix-fail:${now.slice(0, 13)}`,
+    });
+  } else if (hadPix) {
+    await supabase.from('order_status_history').insert({
+      order_id: orderId,
+      status: order.status,
+      notes: `Novo PIX gerado (R$ ${amount.toFixed(2)}, válido até ${pixRes.expiresAt}).`,
+    });
+    if (opts.notifyRegenerated) {
+      await notifyMlOrder(supabase, orderId, 'pix_regenerated', { dedupeKey: `${orderId}:pix_regenerated:${regenCount}` });
+    }
+  }
+
+  return {
+    success: !!pixRes.qrCode,
+    pix_qr_code: pixRes.qrCode,
+    pix_qr_code_base64: pixRes.qrCodeBase64,
+    payment_expires_at: pixRes.expiresAt,
+    amount,
+    order_cost: base,
+    wallet_debt: walletDebt,
+    ...(pixRes.qrCode ? {} : { error: 'Não foi possível gerar o PIX agora. Tente novamente em alguns minutos.' }),
+  };
+}
+
+/**
+ * Cobra o pedido ML: abate o saldo da carteira (atômico) e, se faltar, gera o PIX
+ * da diferença. Sempre chamado DEPOIS de gravar os itens do pedido.
+ */
+async function settleMlOrder(orderId: string) {
+  const { data: order } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
+  if (!order) return { status: 'skipped' as const };
+  if (order.payment_status === 'paid' || ['cancelado', 'cancelled', 'pendencia'].includes(order.status)) {
+    return { status: 'skipped' as const };
+  }
+
+  const resellerId = order.reseller_id || order.user_id;
+  const amountToCharge = round2(Number(order.fulfillment_amount ?? 0));
+  if (amountToCharge <= 0) {
+    await flagOrderPendencia(supabase, orderId, 'custo_zerado', { fulfillment_amount: order.fulfillment_amount },
+      'Pedido sem custo calculado — revisar preço dos produtos');
+    return { status: 'pendencia' as const };
+  }
+
+  const { data: debit, error: debitErr } = await supabase.rpc('ml_wallet_debit_for_order', {
+    p_user_id: resellerId,
+    p_order_id: orderId,
+    p_max_amount: amountToCharge,
+    p_descricao: `Pagamento via carteira — Pedido ML #${order.ml_order_id} (Ped. #${order.order_number})`,
+  });
+  if (debitErr) throw debitErr;
+
+  const deducted = round2(Number(debit?.deducted ?? 0));
+  const remaining = round2(amountToCharge - deducted);
+
+  if (remaining <= 0.009) {
+    const { data: paid } = await supabase.from('orders').update({
+      wallet_deducted: deducted,
+      pix_amount: 0,
+      payment_method: 'wallet',
+      payment_id: `wallet_${order.order_number}`,
+      payment_status: 'paid',
+      status: 'pago', // trigger ajusta para ag_liberacao_etiqueta se não houver etiqueta
+      pago_em: new Date().toISOString(),
+      payment_expires_at: null,
+    }).eq('id', orderId).neq('payment_status', 'paid').select('id, status').maybeSingle();
+
+    if (paid) {
+      await supabase.from('order_status_history').insert({
+        order_id: orderId,
+        status: paid.status,
+        notes: `Pago integralmente com saldo da carteira (R$ ${deducted.toFixed(2)}).`,
+      });
+      try {
+        await supabase.functions.invoke('dispatch-webhook', {
+          body: { event_type: 'order.paid', payload: { order_id: orderId } },
+        });
+      } catch (e) {
+        console.warn('[ml-order-webhook] Falha ao disparar order.paid (carteira):', e);
+      }
+      await notifyMlOrder(supabase, orderId, 'paid', { dedupeKey: `${orderId}:paid` });
+    }
+    return { status: 'paid' as const, wallet_deducted: deducted, pix_amount: 0 };
+  }
+
+  await supabase.from('orders').update({ wallet_deducted: deducted }).eq('id', orderId);
+  const pix = await ensureOrderPix(orderId, { force: true, notifyRegenerated: false });
+  await supabase.from('order_status_history').insert({
+    order_id: orderId,
+    status: 'pendente',
+    notes: deducted > 0
+      ? `R$ ${deducted.toFixed(2)} abatidos da carteira. PIX de R$ ${Number(pix.amount ?? remaining).toFixed(2)} gerado (24h).`
+      : `PIX de R$ ${Number(pix.amount ?? remaining).toFixed(2)} gerado (24h).`,
+  });
+  await notifyMlOrder(supabase, orderId, 'payment_required', { dedupeKey: `${orderId}:payment_required` });
+  return { status: 'pix' as const, wallet_deducted: deducted, pix_amount: Number(pix.amount ?? remaining), has_qr: !!pix.pix_qr_code };
+}
+
 serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders });
 
   try {
     const body = await req.json().catch(() => ({}));
     console.log('[ml-order-webhook] Payload recebido:', JSON.stringify(body));
+
+    // Ações administrativas destrutivas/financeiras: somente chamada interna ou super admin
+    const RESTRICTED_ACTIONS = [
+      'inspect_orders', 'fix_mismatched_orders', 'cleanup_phantom_commissions',
+      'clean_duplicates_and_refund', 'regenerate_pix_internal', 'process_event', 'resolve_pendencia',
+    ];
+    if (body.action && RESTRICTED_ACTIONS.includes(body.action)) {
+      const allowed = await isInternalRequest(req, supabase) || await isSuperAdminRequest(req);
+      if (!allowed) {
+        return new Response(JSON.stringify({ success: false, error: 'Não autorizado' }), {
+          status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+    }
+
+    // Ação interna: (re)gerar PIX de um pedido ML pendente — usada pelo cron de manutenção
+    if (body.action === 'regenerate_pix_internal' && body.order_id) {
+      const result = await ensureOrderPix(body.order_id, { force: !!body.force, notifyRegenerated: true });
+      return new Response(JSON.stringify(result), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Ação interna: reprocessar um evento do ML registrado em ml_webhook_events
+    if (body.action === 'process_event' && body.event_id) {
+      const { data: ev } = await supabase.from('ml_webhook_events').select('*').eq('id', body.event_id).maybeSingle();
+      if (!ev) {
+        return new Response(JSON.stringify({ success: false, error: 'Evento não encontrado' }), {
+          status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+      const result = await runLoggedNotification(ev.id, ev.payload ?? { topic: ev.topic, resource: ev.resource, user_id: ev.ml_user_id });
+      return new Response(JSON.stringify(result), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     // Ação 0: Diagnóstico e inspeção
     if (body.action === 'inspect_orders') {
@@ -2601,132 +3107,120 @@ serve(async (req) => {
 
     // Ação 5: Gerar Pix de fulfillment sob demanda para um pedido
     if (body.action === 'generate_pix_for_order' && body.order_id) {
-      const { data: orderToPix } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('id', body.order_id)
-        .maybeSingle();
+      // Reaproveita o PIX vigente quando válido; nunca gera para pedido pago/cancelado/pendência.
+      // Forçar um novo PIX só é permitido para chamadas internas ou super admin.
+      const canForce = !!body.force_regenerate && (await isInternalRequest(req, supabase) || await isSuperAdminRequest(req));
+      const result = await ensureOrderPix(body.order_id, { force: canForce, notifyRegenerated: false });
+      return new Response(JSON.stringify(result), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
-      if (!orderToPix) {
-        return new Response(JSON.stringify({ success: false, error: 'Pedido não encontrado.' }), {
-          status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    // Ação: liberar um pedido em pendência (super admin) — revalida itens e cobra
+    if (body.action === 'resolve_pendencia' && body.order_id) {
+      const { data: ord } = await supabase.from('orders').select('*').eq('id', body.order_id).maybeSingle();
+      if (!ord || ord.status !== 'pendencia') {
+        return new Response(JSON.stringify({ success: false, error: 'Pedido não está em pendência.' }), {
+          status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
-
-      const { data: orderItems } = await supabase
-        .from('order_items')
-        .select('*')
-        .eq('order_id', orderToPix.id);
-
-      // Calcular o custo de revenda da Lojafy (o valor que o revendedor paga à Lojafy, ex: R$ 6,90)
-      let totalResellerCost = 0;
-      for (const it of orderItems || []) {
-        let itemPrice = 0;
-        if (it.product_id) {
-          const { data: p } = await supabase.from('products').select('price, cost_price').eq('id', it.product_id).maybeSingle();
-          if (p?.price && Number(p.price) > 0) itemPrice = Number(p.price);
-          else if (p?.cost_price && Number(p.cost_price) > 0) itemPrice = Number(p.cost_price);
+      // Venda ML que o parceiro já pagou "por fora" (pedido manual pago com a mesma etiqueta):
+      // cancela o pedido ML na plataforma e devolve à carteira o que a esteira debitou.
+      // O pedido manual segue normalmente para o fornecedor.
+      if (ord.pendencia_motivo === 'possivel_duplicidade') {
+        if (ord.payment_status === 'paid') {
+          return new Response(JSON.stringify({
+            success: false,
+            error: 'Este pedido do ML também está pago: trate manualmente (estorno de um dos pedidos) para não devolver em dobro.',
+          }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
         }
-        if (itemPrice <= 0) {
-          const snap = it.product_snapshot || {};
-          itemPrice = Number(snap.price || snap.reseller_price || it.supplier_unit_cost || snap.cost_price || 0);
-        }
-        totalResellerCost += Math.round(itemPrice * Number(it.quantity || 1) * 100) / 100;
-      }
-      totalResellerCost = Math.round(totalResellerCost * 100) / 100;
-
-      if (totalResellerCost <= 0 && typeof orderToPix.notes === 'string') {
-        const costMatch = orderToPix.notes.match(/Custo Lojafy:\s*R\$\s*([0-9.,]+)/i) || 
-                          orderToPix.notes.match(/Custo:\s*R\$\s*([0-9.,]+)/i) ||
-                          orderToPix.notes.match(/Pix 24h:\s*R\$\s*([0-9.,]+)/i);
-        if (costMatch) {
-          totalResellerCost = parseFloat(costMatch[1].replace(',', '.'));
-        }
-      }
-
-      if (totalResellerCost <= 0) {
-        totalResellerCost = Number(orderToPix.total_amount || 0);
-      }
-
-      // Verificar se o parceiro possui saldo negativo (débito pendente na carteira) para somar ao valor do pedido
-      const targetUserId = orderToPix.reseller_id || orderToPix.user_id;
-      let walletDebt = 0;
-      if (targetUserId) {
-        const { data: userWallet } = await supabase
-          .from('wallets')
-          .select('saldo')
-          .eq('user_id', targetUserId)
+        const manualNumber = ord.pendencia_detalhes?.pedido_manual_numero ?? '?';
+        const now = new Date().toISOString();
+        const { data: canceled, error: cancelErr } = await supabase.from('orders').update({
+          status: 'cancelado',
+          payment_status: 'failed',
+          cancelado_em: now,
+          cancelamento_motivo: `Duplicado do pedido manual #${manualNumber}`,
+          pix_qr_code: null,
+          pix_qr_code_base64: null,
+          payment_expires_at: null,
+          pendencia_motivo: null,
+          updated_at: now,
+        })
+          .eq('id', ord.id)
+          .eq('status', 'pendencia')
+          .neq('payment_status', 'paid')
+          .select('id')
           .maybeSingle();
-        if (userWallet && Number(userWallet.saldo) < 0) {
-          walletDebt = Math.round(Math.abs(Number(userWallet.saldo)) * 100) / 100;
+        if (cancelErr || !canceled) {
+          return new Response(JSON.stringify({
+            success: false,
+            error: cancelErr?.message || 'O pedido mudou enquanto era cancelado. Atualize a tela e tente de novo.',
+          }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
         }
-      }
-
-      const totalPixAmountToCharge = Math.round((totalResellerCost + walletDebt) * 100) / 100;
-
-      const forceRegenerate = !!body.force_regenerate;
-      const isExpired = orderToPix.payment_expires_at && new Date(orderToPix.payment_expires_at).getTime() <= Date.now();
-
-      // Verificar se o Pix existente bate com o valor exato (tag 54 do Pix EMV)
-      const expectedAmountStr = totalPixAmountToCharge.toFixed(2);
-      const expectedAmountTag = `540${expectedAmountStr.length}${expectedAmountStr}`;
-      const pixHasWrongAmount = orderToPix.pix_qr_code && !orderToPix.pix_qr_code.includes(expectedAmountTag);
-
-      if (orderToPix.pix_qr_code && !forceRegenerate && !isExpired && !pixHasWrongAmount) {
-        return new Response(JSON.stringify({
-          success: true,
-          pix_qr_code: orderToPix.pix_qr_code,
-          pix_qr_code_base64: orderToPix.pix_qr_code_base64,
-          payment_expires_at: orderToPix.payment_expires_at,
-          amount: totalPixAmountToCharge,
-          order_cost: totalResellerCost,
-          wallet_debt: walletDebt,
-        }), {
+        const refund = round2(Number(ord.wallet_deducted ?? 0));
+        let refundError: string | null = null;
+        if (refund > 0) {
+          const { error: crErr } = await supabase.rpc('ml_wallet_credit_for_order', {
+            p_user_id: ord.reseller_id || ord.user_id,
+            p_order_id: ord.id,
+            p_amount: refund,
+            p_referencia_tipo: 'estorno_duplicidade',
+            p_descricao: `Estorno — venda ML #${ord.ml_order_id} já paga no pedido #${manualNumber}`,
+          });
+          if (crErr) {
+            refundError = crErr.message;
+            await enqueueAdminAlert(supabase, {
+              titulo: 'Falha ao estornar pedido duplicado',
+              orderId: ord.id,
+              numeroPedido: ord.order_number,
+              numeroPedidoMl: ord.ml_order_id,
+              detalhes: `Valor: R$ ${refund.toFixed(2)}\nErro: ${crErr.message}`,
+              dedupeKey: `${ord.id}:duplicate-refund-fail`,
+            });
+          }
+        }
+        await supabase.from('order_status_history').insert({
+          order_id: ord.id,
+          status: 'cancelado',
+          notes: `Cancelado pelo admin: venda já paga no pedido manual #${manualNumber}.${refund > 0 ? ` Estorno de R$ ${refund.toFixed(2)} na carteira${refundError ? ' FALHOU' : ''}.` : ''}`,
+        });
+        return new Response(JSON.stringify({ success: true, canceled: true, refund, refund_error: refundError }), {
           status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
 
-      const { data: resellerProfile } = await supabase.from('profiles').select('first_name, last_name, cpf, phone').eq('user_id', targetUserId).maybeSingle();
-      let resellerEmail = null;
-      try {
-        const { data: authUser } = await supabase.auth.admin.getUserById(targetUserId);
-        resellerEmail = authUser?.user?.email ?? null;
-      } catch {}
-
-      const pixDescription = walletDebt > 0
-        ? `Fulfillment Pedido #${orderToPix.order_number} (Pedido R$ ${totalResellerCost.toFixed(2)} + Débito Carteira R$ ${walletDebt.toFixed(2)})`
-        : `Fulfillment Pedido #${orderToPix.order_number}`;
-
-      const pixRes = await generatePix24h({
-        orderNumber: orderToPix.order_number,
-        amount: totalPixAmountToCharge,
-        description: pixDescription,
-        resellerUserId: targetUserId,
-        resellerProfile,
-        resellerEmail,
-        items: orderItems || [],
-        mlOrderId: orderToPix.ml_order_id || orderToPix.order_number,
-        walletDeducted: 0,
-        totalCost: totalPixAmountToCharge,
-      });
-
+      const RESOLVABLE = ['produto_nao_mapeado', 'falha_itens', 'custo_zerado', 'falha_cobranca'];
+      if (!RESOLVABLE.includes(ord.pendencia_motivo ?? '')) {
+        // valor_pago_menor / enviado_sem_pagamento envolvem dinheiro já movimentado:
+        // tratar manualmente (ajuste de carteira / atualização de status) para não cobrar em dobro.
+        return new Response(JSON.stringify({
+          success: false,
+          error: `Pendência "${ord.pendencia_motivo}" precisa de tratamento manual (verifique o pagamento e ajuste o status/carteira).`,
+        }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      if (ord.pendencia_motivo !== 'falha_cobranca') {
+        await repairExistingOrder(ord, ord.reseller_id, ord.ml_order_id);
+      }
+      const { data: items } = await supabase.from('order_items').select('id').eq('order_id', ord.id);
+      const { data: fresh } = await supabase.from('orders').select('fulfillment_amount, payment_status').eq('id', ord.id).maybeSingle();
+      if (!items || items.length === 0 || Number(fresh?.fulfillment_amount ?? 0) <= 0) {
+        return new Response(JSON.stringify({ success: false, error: 'Ainda há itens sem produto vinculado ou sem custo. Vincule os anúncios ao catálogo e tente novamente.' }), {
+          status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
       await supabase.from('orders').update({
-        pix_qr_code: pixRes.qrCode,
-        pix_qr_code_base64: pixRes.qrCodeBase64,
-        payment_expires_at: pixRes.expiresAt,
-        payment_method: 'pix',
-        payment_status: 'pending',
-      }).eq('id', orderToPix.id);
-
-      return new Response(JSON.stringify({
-        success: true,
-        pix_qr_code: pixRes.qrCode,
-        pix_qr_code_base64: pixRes.qrCodeBase64,
-        payment_expires_at: pixRes.expiresAt,
-        amount: totalPixAmountToCharge,
-        order_cost: totalResellerCost,
-        wallet_debt: walletDebt,
-      }), {
+        status: fresh?.payment_status === 'paid' ? 'pago' : 'pendente',
+        pendencia_motivo: null,
+        updated_at: new Date().toISOString(),
+      }).eq('id', ord.id);
+      await supabase.from('order_status_history').insert({
+        order_id: ord.id,
+        status: fresh?.payment_status === 'paid' ? 'pago' : 'pendente',
+        notes: `Pendência "${ord.pendencia_motivo}" resolvida pelo admin.`,
+      });
+      const settlement = fresh?.payment_status === 'paid' ? { status: 'already_paid' } : await settleMlOrder(ord.id);
+      return new Response(JSON.stringify({ success: true, settlement }), {
         status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -2818,7 +3312,7 @@ serve(async (req) => {
       });
     }
 
-    const { topic, resource, user_id: mlUserId, seller_id: sellerId } = body;
+    const { topic, resource } = body;
 
     if (!topic || !resource) {
       return new Response(JSON.stringify({ ok: true, message: 'Ping recebido' }), {
@@ -2826,140 +3320,25 @@ serve(async (req) => {
       });
     }
 
-    if (topic === 'shipments') {
-      const shipmentIdMatch = resource.match(/\/shipments\/(\d+)/);
-      if (shipmentIdMatch) {
-        const shipmentId = shipmentIdMatch[1];
-        console.log(`[ml-order-webhook] Recebido tópico shipments #${shipmentId}. Buscando pedido associado...`);
-        const { data: allIntegrations } = await supabase
-          .from('mercadolivre_integrations')
-          .select('user_id, access_token, refresh_token, expires_at')
-          .eq('is_active', true);
+    // Toda notificação do ML é registrada antes de processar: se falhar, o cron de
+    // manutenção reprocessa (ml_webhook_events) e, esgotadas as tentativas, alerta o admin.
+    const { data: ev } = await supabase
+      .from('ml_webhook_events')
+      .insert({
+        topic,
+        resource,
+        ml_user_id: String(body.user_id ?? body.seller_id ?? ''),
+        payload: body,
+        status: 'received',
+      })
+      .select('id')
+      .single();
 
-        for (const intg of allIntegrations || []) {
-          try {
-            const token = await getValidTokenForIntegration(intg);
-            const shRes = await fetch(`https://api.mercadolibre.com/shipments/${shipmentId}`, {
-              headers: { 'Authorization': `Bearer ${token}` },
-            });
-            if (shRes.ok) {
-              const shData = await shRes.json();
-              if (shData.order_id) {
-                console.log(`[ml-order-webhook] Shipment #${shipmentId} pertence ao pedido ML #${shData.order_id}`);
-                const result = await processSingleMlOrder(String(shData.order_id), intg.user_id);
-                return new Response(JSON.stringify(result), {
-                  status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-                });
-              }
-            }
-          } catch {}
-        }
-      }
+    const result = ev?.id
+      ? await runLoggedNotification(ev.id, body)
+      : await handleMlNotification(body);
 
-      return new Response(JSON.stringify({ ok: true, shipment_handled: true }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    if (topic === 'claims') {
-      const claimIdMatch = resource.match(/\/claims\/(\d+)/);
-      if (claimIdMatch) {
-        const claimId = claimIdMatch[1];
-        console.log(`[ml-order-webhook] Recebido webhook claims #${claimId} do Mercado Livre.`);
-
-        const { data: allIntegrations } = await supabase
-          .from('mercadolivre_integrations')
-          .select('user_id, access_token, refresh_token, expires_at')
-          .eq('is_active', true);
-
-        for (const intg of allIntegrations || []) {
-          try {
-            const token = await getValidTokenForIntegration(intg);
-            const clRes = await fetch(`https://api.mercadolibre.com/v1/claims/${claimId}`, {
-              headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (clRes.ok) {
-              const claimData = await clRes.json();
-              const mlOrderId = claimData.resource_id; // ID do pedido no Mercado Livre
-              if (mlOrderId) {
-                console.log(`[ml-order-webhook] Reclamação #${claimId} vinculada ao pedido ML #${mlOrderId}. Atualizando status para ocorrência...`);
-
-                const { data: ord } = await supabase
-                  .from('orders')
-                  .select('id, reseller_id, order_number, status')
-                  .or(`ml_order_id.eq.${mlOrderId},id.eq.${mlOrderId}`)
-                  .maybeSingle();
-
-                if (ord) {
-                  const claimReason = claimData.reason_id || claimData.type || 'Devolução/Reclamação iniciada no Mercado Livre';
-
-                  // 1. Atualizar pedido para status de devolução/ocorrência
-                  await supabase.from('orders').update({
-                    status: 'devolucao_andamento',
-                    devolucao_motivo: claimReason,
-                    devolucao_iniciada_em: new Date().toISOString(),
-                  }).eq('id', ord.id);
-
-                  // 2. Criar ou atualizar ticket
-                  const { data: existingTicket } = await supabase
-                    .from('order_tickets')
-                    .select('id')
-                    .eq('order_id', ord.id)
-                    .maybeSingle();
-
-                  if (!existingTicket) {
-                    await supabase.from('order_tickets').insert({
-                      order_id: ord.id,
-                      ticket_number: `ML-CLAIM-${claimId}`,
-                      tipo: 'reembolso',
-                      status: 'aberto',
-                      reason: `[MERCADO LIVRE] Devolução/Reclamação aberta no ML (#${claimId}): ${claimReason}`,
-                      customer_id: ord.reseller_id,
-                      reseller_id: ord.reseller_id,
-                    });
-                  }
-
-                  // 3. Registrar movimentação no histórico
-                  await supabase.from('order_status_history').insert({
-                    order_id: ord.id,
-                    status: 'devolucao_andamento',
-                    notes: `Reclamação/Devolução detectada via Mercado Livre (#${claimId}). Pedido transferido automaticamente para Ocorrências.`,
-                  });
-                }
-
-                return new Response(JSON.stringify({ ok: true, claim_handled: true, ml_order_id: mlOrderId }), {
-                  status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-                });
-              }
-            }
-          } catch (clErr) {
-            console.warn('[ml-order-webhook] Erro ao processar claim:', clErr);
-          }
-        }
-      }
-
-      return new Response(JSON.stringify({ ok: true, claim_handled: false }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    if (topic !== 'orders_v2' && topic !== 'orders') {
-      console.log('[ml-order-webhook] Ignorando tópico:', topic);
-      return new Response(JSON.stringify({ ok: true, ignored_topic: topic }), {
-        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-
-    const orderIdMatch = resource.match(/\/orders\/(\d+)/);
-    if (!orderIdMatch) {
-      console.error('[ml-order-webhook] Impossível extrair ID do pedido de:', resource);
-      return new Response(JSON.stringify({ error: 'Recurso inválido' }), {
-        status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-    const mlOrderId = orderIdMatch[1];
-
-    const result = await processSingleMlOrder(mlOrderId, mlUserId || sellerId);
+    // Sempre 200 para o ML: a garantia de reprocessamento é nossa (ml_webhook_events)
     return new Response(JSON.stringify(result), {
       status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

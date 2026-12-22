@@ -12,7 +12,9 @@ import {
 
 export type OrderStatus =
   | "pendente"
+  | "pendencia"
   | "pago"
+  | "ag_liberacao_etiqueta"
   | "recebido"
   | "embalado"
   | "enviado"
@@ -29,7 +31,9 @@ export interface OrderStatusConfig {
 
 export const ORDER_STATUS_CONFIG: Record<OrderStatus, OrderStatusConfig> = {
   pendente: { label: "Novo Pedido", icon: Clock, color: "bg-slate-100 text-slate-800", variant: "secondary" },
+  pendencia: { label: "Pendência | Ação do Admin", icon: AlertTriangle, color: "bg-red-100 text-red-800 border border-red-200", variant: "destructive" },
   pago: { label: "Pedido Pago", icon: BadgeCheck, color: "bg-emerald-100 text-emerald-800", variant: "default" },
+  ag_liberacao_etiqueta: { label: "Ag Liberação de Etiqueta", icon: BadgeCheck, color: "bg-amber-100 text-amber-800", variant: "default" },
   recebido: { label: "Pedido Recebido", icon: Inbox, color: "bg-blue-100 text-blue-800", variant: "default" },
   embalado: { label: "Embalado > Aguardando Envio", icon: Package, color: "bg-orange-100 text-orange-800", variant: "default" },
   enviado: { label: "Pedido Enviado", icon: Send, color: "bg-purple-100 text-purple-800", variant: "secondary" },
@@ -40,7 +44,9 @@ export const ORDER_STATUS_CONFIG: Record<OrderStatus, OrderStatusConfig> = {
 
 export const STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pendente: ["pago", "cancelado"],
+  pendencia: ["pendente", "pago", "cancelado"],
   pago: ["recebido", "etiqueta_incorreta", "cancelado"],
+  ag_liberacao_etiqueta: ["pago", "recebido", "etiqueta_incorreta", "cancelado"],
   recebido: ["embalado", "enviado", "etiqueta_incorreta", "cancelado"],
   embalado: ["enviado", "etiqueta_incorreta", "cancelado"],
   etiqueta_incorreta: ["pago"],
@@ -62,7 +68,9 @@ export const ALL_STATUSES = Object.keys(ORDER_STATUS_CONFIG) as OrderStatus[];
 // Mensagens de notificação por status
 export const STATUS_NOTIFICATION_MESSAGES: Record<OrderStatus, string> = {
   pendente: "⏳ Seu pedido #{numero} está aguardando pagamento.",
-  pago: "✅ Pagamento confirmado! Seu pedido #{numero} está sendo processado.",
+  pendencia: "⚠️ Seu pedido #{numero} está em análise pela equipe Lojafy.",
+  pago: "✅ Pagamento confirmado! Seu pedido #{numero} está aguardando o recebimento da expedição.",
+  ag_liberacao_etiqueta: "✅ Pagamento confirmado! Seu pedido #{numero} aguarda a emissão da etiqueta.",
   recebido: "📥 Seu pedido #{numero} foi recebido pelo fornecedor.",
   embalado: "📦 Seu pedido #{numero} foi embalado e está pronto para envio.",
   enviado: "🚚 Seu pedido #{numero} foi enviado! Rastreio: {codigo}",
@@ -96,6 +104,10 @@ export function getStatusConfig(status: string): OrderStatusConfig {
     normalized === "paid"
   ) {
     return ORDER_STATUS_CONFIG.pago;
+  }
+
+  if (normalized === "pendencia" || normalized.includes("pendência")) {
+    return ORDER_STATUS_CONFIG.pendencia;
   }
 
   if (

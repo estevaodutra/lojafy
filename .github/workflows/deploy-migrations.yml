@@ -70,6 +70,9 @@ jobs:
           echo "==> atualizando o conteúdo das etapas do onboarding"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < "/root/lojafy-deploy/migrations/20261123190000_onboarding_step_content.sql"
+          echo "==> aplicando esteira de pedidos ML + e-mail transacional"
+          $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < "/root/lojafy-deploy/migrations/20261222120000_ml_order_pipeline_and_email.sql"
 
           echo "==> verificando tabela do onboarding"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \

@@ -66,6 +66,10 @@ serve(async (req) => {
         user_id,
         reseller_id,
         notes,
+        ml_order_id,
+        pix_amount,
+        wallet_deducted,
+        fulfillment_amount,
         order_items (
           id,
           product_id,
@@ -192,7 +196,9 @@ serve(async (req) => {
       totalPayableAmount = Number(order.total_amount || 0);
     }
 
-    const isPaid = order.payment_status === 'paid' || order.status === 'pago' || order.status === 'recebido' || order.status === 'enviado';
+    const isPaid = order.payment_status === 'paid' || ['pago', 'ag_liberacao_etiqueta', 'recebido', 'embalado', 'enviado', 'finalizado'].includes(order.status);
+    // Pedidos ML da esteira nova: o valor do PIX vigente já considera o abatimento da carteira
+    const usesManagedPix = !!order.ml_order_id && Number(order.pix_amount ?? 0) > 0;
 
     // Verificar débito pendente na carteira do parceiro/revendedor (ou débito já quitado neste pedido)
     const targetUserId = order.reseller_id || order.user_id;
@@ -225,13 +231,30 @@ serve(async (req) => {
     }
 
     const productCostAmount = totalPayableAmount;
-    const totalPixPayable = Math.round((productCostAmount + walletDebt) * 100) / 100;
+    let totalPixPayable = usesManagedPix
+      ? Number(order.pix_amount)
+      : Math.round((productCostAmount + walletDebt) * 100) / 100;
 
     let copyPaste = order.pix_qr_code || null;
     let base64 = order.pix_qr_code_base64 || null;
 
     // Verificar se o Pix existente corresponde ao valor devido (produto + eventual débito da carteira)
-    if (!isPaid && (isMarketplaceOrder || walletDebt > 0) && totalPixPayable > 0) {
+    const pixExpired = !order.payment_expires_at || new Date(order.payment_expires_at).getTime() <= Date.now();
+    if (!isPaid && usesManagedPix && (!copyPaste || pixExpired) && !['cancelado', 'cancelled', 'pendencia'].includes(order.status)) {
+      // ensureOrderPix decide: reaproveita o vigente ou gera um novo com o valor correto
+      try {
+        const { data: pixData } = await supabase.functions.invoke('ml-order-webhook', {
+          body: { action: 'generate_pix_for_order', order_id: order.id, force_regenerate: false },
+        });
+        if (pixData?.pix_qr_code) {
+          copyPaste = pixData.pix_qr_code;
+          base64 = pixData.pix_qr_code_base64 || null;
+          if (pixData.amount) totalPixPayable = Number(pixData.amount);
+        }
+      } catch (pixErr) {
+        console.error('[public-order-payment] Erro ao gerar Pix:', pixErr);
+      }
+    } else if (!isPaid && !usesManagedPix && (isMarketplaceOrder || walletDebt > 0) && totalPixPayable > 0) {
       const expectedAmountStr = totalPixPayable.toFixed(2);
       const expectedAmountTag = `54${String(expectedAmountStr.length).padStart(2, '0')}${expectedAmountStr}`;
       const isMismatched = copyPaste && !copyPaste.includes(expectedAmountTag);

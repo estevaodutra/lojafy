@@ -1,6 +1,7 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
+import { handleMlOrderPayment } from '../_shared/mlOrderPayment.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -175,11 +176,30 @@ serve(async (req) => {
         payment_id: paymentId.toString(),
         external_reference: paymentData.external_reference,
       });
-      // Respond 200 so MP can consider delivery successful and will retry later
+      // Pagamento aprovado sem pedido localizado: responder erro para o Mercado Pago
+      // reenviar a notificação (ele só reenvia quando a resposta não é 2xx).
+      const ref = String(paymentData.external_reference ?? '');
+      if (paymentData.status === 'approved' && ref && !ref.startsWith('wallet_')) {
+        return new Response('Order not found yet', { status: 500, headers: corsHeaders });
+      }
       return new Response('OK', { status: 200, headers: corsHeaders });
     }
 
     console.log('Found order:', orderData.id);
+
+    // Pedidos Mercado Livre: caminho único de confirmação (não cancela por PIX vencido)
+    if (orderData.ml_order_id) {
+      const result = await handleMlOrderPayment(supabase, orderData.id, {
+        status: paymentData.status,
+        paymentId: paymentId.toString(),
+        amount: Number(paymentData.transaction_amount ?? 0),
+        source: 'mercadopago',
+      });
+      console.log('[mp-webhook] Pedido ML processado:', result);
+      return new Response(JSON.stringify(result), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     // Map Mercado Pago status to our system
     let newStatus = orderData.status;

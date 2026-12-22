@@ -9,6 +9,8 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { useCart } from '@/contexts/CartContext';
 import { useToast } from '@/hooks/use-toast';
+import { MlCartOrders } from '@/components/orders/PendingMlOrders';
+import { usePendingMlCartCount } from '@/hooks/usePendingMlOrders';
 const Carrinho = () => {
   const {
     items,
@@ -26,6 +28,7 @@ const Carrinho = () => {
     toast
   } = useToast();
   const navigate = useNavigate();
+  const mlCartCount = usePendingMlCartCount();
 
   // Redirect to public store cart if there's a store context
   useEffect(() => {
@@ -139,7 +142,9 @@ const Carrinho = () => {
         <Header />
         <main className="min-h-screen bg-background">
           <div className="container mx-auto px-4 py-8">
-            <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
+            {/* Vendas do Mercado Livre aguardando pagamento já ficam no carrinho, prontas */}
+            <MlCartOrders className="mb-8" />
+            {mlCartCount === 0 && <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
               <div className="w-32 h-32 bg-muted rounded-full flex items-center justify-center mb-6">
                 <ShoppingBag className="w-16 h-16 text-muted-foreground" />
               </div>
@@ -155,7 +160,7 @@ const Carrinho = () => {
                   Continuar Comprando
                 </Link>
               </Button>
-            </div>
+            </div>}
           </div>
         </main>
         <Footer />
@@ -186,6 +191,7 @@ const Carrinho = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
             {/* Cart Items */}
             <div className="lg:col-span-2 space-y-4">
+              <MlCartOrders className="mb-4" />
               {items.map(item => <Card key={item.productId} className="overflow-hidden">
                   <CardContent className="p-4 sm:p-6">
                     <div className="flex flex-col space-y-4">

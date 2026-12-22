@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Link, useNavigate } from "react-router-dom";
 import { useFavorites } from "@/contexts/FavoritesContext";
 import { useCart } from "@/contexts/CartContext";
+import { usePendingMlCartCount } from "@/hooks/usePendingMlOrders";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserRole } from "@/hooks/useUserRole";
 import { useFeature } from "@/hooks/useFeature";
@@ -20,6 +21,8 @@ const Header = () => {
   const {
     itemsCount
   } = useCart();
+  // Vendas do Mercado Livre a pagar também contam como itens do carrinho
+  const cartCount = itemsCount + usePendingMlCartCount();
   const {
     user,
     signOut,
@@ -194,8 +197,8 @@ const Header = () => {
               <Link to="/carrinho">
                 <ShoppingCart className="h-4 w-4 sm:h-5 sm:w-5" />
                 <span className="text-xs hidden sm:block">Carrinho</span>
-                {itemsCount > 0 && <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-xs rounded-full w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center">
-                    {itemsCount}
+                {cartCount > 0 && <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-xs rounded-full w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center">
+                    {cartCount}
                   </span>}
               </Link>
             </Button>
@@ -266,8 +269,8 @@ const Header = () => {
                       <Link to="/carrinho" className="flex-1 flex items-center justify-center py-3 border rounded-lg hover:bg-muted transition-colors relative" onClick={() => setMobileMenuOpen(false)}>
                         <ShoppingCart className="h-4 w-4 mr-2" />
                         <span className="text-sm">Carrinho</span>
-                        {itemsCount > 0 && <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-xs rounded-full w-5 h-5 flex items-center justify-center">
-                            {itemsCount}
+                        {cartCount > 0 && <span className="absolute -top-1 -right-1 bg-primary text-primary-foreground text-xs rounded-full w-5 h-5 flex items-center justify-center">
+                            {cartCount}
                           </span>}
                       </Link>
                     </div>

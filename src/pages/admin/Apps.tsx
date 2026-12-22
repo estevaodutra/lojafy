@@ -8,7 +8,8 @@ import {
   Zap,
   History,
   SlidersHorizontal,
-  ClipboardList
+  ClipboardList,
+  Mail
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -45,6 +46,27 @@ export const Apps: React.FC = () => {
             </div>
             <div className="absolute bottom-4 text-xs text-muted-foreground group-hover:text-primary transition-colors flex items-center gap-1">
               <span className="font-medium">Configurar Roteiro</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card
+          onClick={() => navigate('/super-admin/recursos/emails')}
+          className="group relative cursor-pointer border border-border/80 hover:border-sky-500/50 shadow-sm hover:shadow-md transition-all duration-200 overflow-hidden bg-card hover:bg-accent/5 rounded-2xl"
+        >
+          <CardContent className="h-52 p-6 flex flex-col items-center justify-center text-center">
+            <div className="my-auto flex flex-col items-center justify-center gap-2.5 transition-transform duration-200 group-hover:scale-105">
+              <div className="p-3 rounded-2xl bg-sky-600 text-white shadow-sm">
+                <Mail className="h-7 w-7 stroke-[2.2]" />
+              </div>
+              <span className="text-xl font-bold tracking-tight">E-mails</span>
+              <p className="text-xs text-muted-foreground line-clamp-2 max-w-[220px]">
+                Templates de e-mail dos pedidos, alertas internos e histórico de envios.
+              </p>
+            </div>
+            <div className="absolute bottom-4 text-xs text-muted-foreground group-hover:text-sky-600 transition-colors flex items-center gap-1">
+              <span className="font-medium">Gerenciar E-mails</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </div>
           </CardContent>

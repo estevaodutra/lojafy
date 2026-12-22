@@ -3,6 +3,8 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { buildOrderItemsPayload } from '../_shared/build-order-items-payload.ts';
 import { getPublicSignedUrl } from '../_shared/get-public-signed-url.ts';
+import { handleMlOrderPayment } from '../_shared/mlOrderPayment.ts';
+import { enqueueAdminAlert } from '../_shared/email.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -180,6 +182,56 @@ serve(async (req) => {
     }
 
     console.log('Found order:', orderData.id, 'Current status:', orderData.status);
+
+    // Pedidos Mercado Livre: caminho único de confirmação.
+    // Sempre que possível confirma status e valor direto na API do Mercado Pago.
+    if (orderData.ml_order_id) {
+      let verifiedStatus = webhookData.status;
+      let verifiedAmount = Number(webhookData.amount ?? 0);
+      let verifiedWithMp = false;
+      const mpToken = Deno.env.get('MERCADO_PAGO_ACCESS_TOKEN');
+      if (mpToken && /^\d+$/.test(String(paymentId))) {
+        try {
+          const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+            headers: { 'Authorization': `Bearer ${mpToken}` },
+          });
+          if (mpRes.ok) {
+            const mp = await mpRes.json();
+            verifiedStatus = mp.status ?? verifiedStatus;
+            verifiedAmount = Number(mp.transaction_amount ?? verifiedAmount);
+            verifiedWithMp = true;
+          } else {
+            console.warn(`[n8n-payment] Não foi possível verificar o pagamento ${paymentId} no MP (HTTP ${mpRes.status}); usando dados do n8n.`);
+          }
+        } catch (e) {
+          console.warn('[n8n-payment] Erro ao verificar pagamento no MP:', e);
+        }
+      }
+
+      // Sem confirmação no MP e sem segredo do n8n configurado a chamada não é autenticada.
+      // Mantém o comportamento anterior (aceita) para não travar pagamentos, mas avisa o admin.
+      if (!verifiedWithMp && !webhookSecret) {
+        console.warn('[n8n-payment] Pagamento ML aceito sem verificação (configure N8N_WEBHOOK_SECRET):', paymentId);
+        await enqueueAdminAlert(supabase, {
+          titulo: 'Pagamento confirmado sem verificação — configure N8N_WEBHOOK_SECRET',
+          orderId: orderData.id,
+          numeroPedido: orderData.order_number,
+          numeroPedidoMl: orderData.ml_order_id,
+          detalhes: `O n8n confirmou o pagamento ${paymentId} (status ${webhookData.status}, R$ ${verifiedAmount.toFixed(2)}), mas não foi possível conferir no Mercado Pago e o segredo N8N_WEBHOOK_SECRET não está configurado. Confira o recebimento.`,
+          dedupeKey: `${orderData.id}:unverified-payment:${paymentId}`,
+        });
+      }
+
+      const result = await handleMlOrderPayment(supabase, orderData.id, {
+        status: verifiedStatus,
+        paymentId,
+        amount: verifiedAmount,
+        source: 'n8n',
+      });
+      return new Response(JSON.stringify({ success: true, ...result }), {
+        status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     // Verificar se o pedido jÃ¡ foi pago - evitar disparo duplicado
     if (orderData.payment_status === 'paid') {

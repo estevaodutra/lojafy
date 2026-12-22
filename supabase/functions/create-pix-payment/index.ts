@@ -41,7 +41,48 @@ interface PixPaymentRequest {
     extractionMethod: string;
     manuallyEdited: boolean;
   };
+  /** Código de rastreio digitado/confirmado no checkout (método etiqueta). */
+  trackingCode?: string | null;
   metadata?: any;
+}
+
+const PUBLIC_SITE_URL = (Deno.env.get('PUBLIC_SITE_URL') || 'https://lojafy.app').replace(/\/$/, '');
+
+/**
+ * Trava anti-duplicidade: a etiqueta anexada no checkout pertence a uma venda do
+ * Mercado Livre que já foi importada automaticamente? Nesse caso o parceiro deve pagar
+ * o pedido importado — criar outro geraria um pedido "por fora" e deixaria o do ML pendente.
+ */
+async function findImportedMlOrder(
+  trackingCodes: Array<string | null | undefined>,
+  marketplaceOrderId: string | null | undefined,
+) {
+  const codes = [...new Set(
+    trackingCodes
+      .map((c) => (typeof c === 'string' ? c.trim() : ''))
+      .filter((c) => /^[A-Za-z0-9-]{6,40}$/.test(c)),
+  )];
+  const mlRef = typeof marketplaceOrderId === 'string' ? marketplaceOrderId.replace(/\D/g, '') : '';
+
+  const filters: string[] = [];
+  for (const c of codes) filters.push(`tracking_code.ilike.${c}`, `tracking_number.ilike.${c}`);
+  if (mlRef.length >= 10) filters.push(`ml_order_id.eq.${mlRef}`);
+  if (filters.length === 0) return null;
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select('id, order_number, ml_order_id, user_id, reseller_id, status, payment_status')
+    .not('ml_order_id', 'is', null)
+    .neq('status', 'cancelado')
+    .or(filters.join(','))
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  if (error) {
+    console.warn('[pix] Falha na checagem de venda ML duplicada:', error);
+    return null;
+  }
+  return data?.[0] ?? null;
 }
 
 async function handleRequest(req: Request): Promise<Response> {
@@ -67,12 +108,43 @@ async function handleRequest(req: Request): Promise<Response> {
       );
     }
 
-    const { amount, description, payer, orderItems, shippingAddress, reseller_id, shippingLabel, metadata }: PixPaymentRequest = await req.json();
+    const { amount, description, payer, orderItems, shippingAddress, reseller_id, shippingLabel, trackingCode, metadata }: PixPaymentRequest = await req.json();
 
     if (!amount || !payer?.email || !payer?.cpf) {
       return new Response(
         JSON.stringify({ error: 'Missing required fields: amount, email, cpf' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const mlOrder = await findImportedMlOrder(
+      [trackingCode, shippingLabel?.trackingCode],
+      shippingLabel?.marketplaceOrderId,
+    );
+    if (mlOrder) {
+      const isOwner = mlOrder.user_id === user.id || mlOrder.reseller_id === user.id;
+      const isPaid = mlOrder.payment_status === 'paid';
+      console.warn(`[pix] Bloqueado pedido por fora: etiqueta da venda ML ${mlOrder.ml_order_id} (pedido #${mlOrder.order_number}), usuário ${user.id}`);
+      const message = !isOwner
+        ? 'Esta etiqueta já está vinculada a uma venda do Mercado Livre cadastrada na plataforma. Fale com o suporte.'
+        : isPaid
+          ? `Esta etiqueta é da venda do Mercado Livre #${mlOrder.ml_order_id}, que já está paga no pedido #${mlOrder.order_number}. Não é preciso criar outro pedido.`
+          : `Esta etiqueta é da venda do Mercado Livre #${mlOrder.ml_order_id}, que já entrou automaticamente como pedido #${mlOrder.order_number}. Pague esse pedido em Meus Pedidos, sem criar um novo.`;
+      return new Response(
+        JSON.stringify({
+          error: message,
+          code: 'ML_ORDER_ALREADY_IMPORTED',
+          ...(isOwner ? {
+            ml_order: {
+              id: mlOrder.id,
+              order_number: mlOrder.order_number,
+              ml_order_id: mlOrder.ml_order_id,
+              payment_status: mlOrder.payment_status,
+              pay_url: isPaid ? null : `${PUBLIC_SITE_URL}/pagar/${mlOrder.id}`,
+            },
+          } : {}),
+        }),
+        { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 

@@ -18,6 +18,8 @@ export interface PixPaymentRequest {
   shippingAddress?: any;
   reseller_id?: string;
   shippingLabel?: any;
+  /** Código de rastreio digitado/confirmado no checkout (método etiqueta). */
+  trackingCode?: string | null;
 }
 
 export interface PixPaymentResponse {
@@ -50,6 +52,7 @@ export async function createModernPixPayment(paymentData: PixPaymentRequest): Pr
         shippingAddress: paymentData.shippingAddress || null,
         reseller_id: paymentData.reseller_id || null,
         shippingLabel: paymentData.shippingLabel || null,
+        trackingCode: paymentData.trackingCode || null,
         metadata: { platform: 'lojafy' }
       }
     });

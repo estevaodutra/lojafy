@@ -235,3 +235,12 @@ verify_jwt = false
 verify_jwt = false
 
 
+
+[functions.ml-order-maintenance]
+verify_jwt = false
+
+[functions.email-outbox-processor]
+verify_jwt = false
+
+[functions.email-admin]
+verify_jwt = false

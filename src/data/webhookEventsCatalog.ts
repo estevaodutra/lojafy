@@ -377,8 +377,8 @@ export const WEBHOOK_EVENTS_CATALOG: WebhookEventMeta[] = [
     eventType: 'order.pix_generated',
     group: 'order',
     title: 'Pix gerado',
-    description: 'Disparado quando uma cobrança PIX é gerada com o código copia e cola e QR Code.',
-    status: 'ready',
+    description: 'Disparado quando uma cobrança PIX é gerada com o código copia e cola e QR Code. Em pedidos do Mercado Livre: na chegada da venda e a cada novo PIX gerado após o vencimento.',
+    status: 'production',
     samplePayload: {
       event: 'order.pix_generated',
       timestamp: '2026-09-29T10:00:00.000Z',
@@ -391,6 +391,56 @@ export const WEBHOOK_EVENTS_CATALOG: WebhookEventMeta[] = [
         customer: {
           name: 'João Silva',
           email: 'joao.silva@exemplo.com'
+        }
+      }
+    }
+  },
+  {
+    eventType: 'order.payment_reminder',
+    group: 'order',
+    title: 'Lembrete de pagamento (pedido ML)',
+    description: 'Disparado em 2h, 12h e 20h de cada ciclo de 24h enquanto o parceiro não paga o PIX do pedido do Mercado Livre. Inclui link de pagamento e PIX copia e cola.',
+    status: 'production',
+    samplePayload: {
+      event: 'order.payment_reminder',
+      timestamp: '2026-12-22T10:00:00.000Z',
+      data: {
+        order_id: 'b6e82845-f09b-4389-bd6b-80fc47849e7b',
+        order_number: '10892',
+        event_reason: 'reminder_12h',
+        payment_url: 'https://lojafy.app/pagamento/b6e82845-f09b-4389-bd6b-80fc47849e7b',
+        pix_copia_e_cola: '00020101021226870014br.gov.bcb.pix2565...',
+        notification: {
+          nome_parceiro: 'Maria Parceira',
+          numero_pedido_ml: '2000012345678901',
+          valor_pagar: '32,50',
+          link_pagamento: 'https://lojafy.app/pagar/b6e82845-f09b-4389-bd6b-80fc47849e7b',
+          expira_em: '23/12/2026 10:00'
+        }
+      }
+    }
+  },
+  {
+    eventType: 'order.pending_review',
+    group: 'order',
+    title: 'Pedido em pendência',
+    description: 'Disparado quando um pedido entra em pendência e exige ação do admin (produto não vinculado, valor pago divergente, falha na cobrança, envio sem pagamento).',
+    status: 'production',
+    samplePayload: {
+      event: 'order.pending_review',
+      timestamp: '2026-12-22T10:00:00.000Z',
+      data: {
+        order_id: 'b6e82845-f09b-4389-bd6b-80fc47849e7b',
+        order_number: '10892',
+        event_reason: 'pending_review',
+        payment_url: 'https://lojafy.app/pagamento/b6e82845-f09b-4389-bd6b-80fc47849e7b',
+        pix_copia_e_cola: '00020101021226870014br.gov.bcb.pix2565...',
+        notification: {
+          nome_parceiro: 'Maria Parceira',
+          numero_pedido_ml: '2000012345678901',
+          valor_pagar: '32,50',
+          link_pagamento: 'https://lojafy.app/pagar/b6e82845-f09b-4389-bd6b-80fc47849e7b',
+          expira_em: '23/12/2026 10:00'
         }
       }
     }

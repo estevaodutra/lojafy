@@ -26,6 +26,8 @@ import { ShippingMethodSelector } from "@/components/ShippingMethodSelector";
 import { HighRotationAlert } from '@/components/HighRotationAlert';
 import BannerPrevisaoEnvio from "@/components/checkout/BannerPrevisaoEnvio";
 import { useWallet } from "@/hooks/useWallet";
+import { usePendingMlOrders, findPendingMlOrderByTracking, type PendingMlOrder } from "@/hooks/usePendingMlOrders";
+import { MlCartOrders, MlLabelMatchDialog } from "@/components/orders/PendingMlOrders";
 interface CheckoutProps {
   showHeader?: boolean;
   showFooter?: boolean;
@@ -61,6 +63,10 @@ const Checkout = ({
   const [shippingLabelData, setShippingLabelData] = useState<any>(null);
   const [trackingCode, setTrackingCode] = useState("");
   const [confirmTrackingCode, setConfirmTrackingCode] = useState("");
+  // Vendas ML já importadas ficam no carrinho prontas; se a etiqueta anexada for de uma delas,
+  // o parceiro é levado a pagar essa venda em vez de montar um pedido "por fora"
+  const { data: pendingMlOrders } = usePendingMlOrders();
+  const [mlDuplicate, setMlDuplicate] = useState<PendingMlOrder | null>(null);
   const [pixPaymentData, setPixPaymentData] = useState<PixPaymentData | null>(null);
   const [modernPixData, setModernPixData] = useState<{
     qr_code: string;
@@ -243,6 +249,8 @@ const Checkout = ({
     if (data?.trackingCode) {
       setTrackingCode(data.trackingCode);
       setConfirmTrackingCode(data.trackingCode);
+      const duplicate = findPendingMlOrderByTracking(pendingMlOrders, data.trackingCode);
+      if (duplicate) setMlDuplicate(duplicate);
     }
   };
   const subtotal = cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -341,6 +349,17 @@ const Checkout = ({
   // Helper function to check if selected method is label method
   const isLabelMethod = () => {
     return selectedShippingMethod?.is_label_method === true;
+  };
+
+  // A etiqueta anexada é de uma venda do Mercado Livre que já está no carrinho? Leva para o pagamento dela.
+  const blockIfMlDuplicate = () => {
+    if (!isLabelMethod()) return false;
+    const duplicate =
+      findPendingMlOrderByTracking(pendingMlOrders, trackingCode) ||
+      findPendingMlOrderByTracking(pendingMlOrders, shippingLabelData?.trackingCode);
+    if (!duplicate) return false;
+    setMlDuplicate(duplicate);
+    return true;
   };
 
   // Validation for step progression
@@ -495,7 +514,8 @@ const Checkout = ({
           zipCode: formData.zipCode
         },
         reseller_id: resellerId || undefined,
-        shippingLabel: shippingLabelData || undefined
+        shippingLabel: shippingLabelData || undefined,
+        trackingCode: isLabelMethod() ? trackingCode.trim() || null : null
       };
       console.log('Creating PIX payment via Edge Function...');
       const response = await createModernPixPayment(paymentRequest);
@@ -635,6 +655,7 @@ const Checkout = ({
       });
       return;
     }
+    if (blockIfMlDuplicate()) return;
 
     setIsProcessingPayment(true);
     let freshItems = cartItems;
@@ -710,6 +731,7 @@ const Checkout = ({
       navigate('/auth?redirect=' + encodeURIComponent(currentUrl));
       return;
     }
+    if (blockIfMlDuplicate()) return;
 
     setIsPayingWithWallet(true);
     let freshItems = cartItems;
@@ -801,10 +823,20 @@ const Checkout = ({
           },
           payment_method: 'wallet',
           reseller_id: resellerId || null,
-          shippingLabel: shippingLabelData || undefined
+          shippingLabel: shippingLabelData || undefined,
+          trackingCode: isLabelMethod() ? trackingCode.trim() || null : null
         },
       });
-      if (orderError) throw orderError;
+      if (orderError) {
+        // Mostra a mensagem real do servidor (ex.: etiqueta de venda ML já importada)
+        let message = orderError.message;
+        try {
+          const ctx = (orderError as { context?: Response }).context;
+          const body = ctx ? await ctx.clone().json() : null;
+          if (body?.error) message = body.error;
+        } catch (_) { /* corpo não-JSON: mantém a mensagem padrão */ }
+        throw new Error(message);
+      }
       const orderId = orderData?.order_id;
       if (!orderId) throw new Error('Pedido não criado');
 
@@ -944,6 +976,9 @@ const Checkout = ({
       <main className="container mx-auto px-4 py-6 sm:py-8 flex-1 pb-32 sm:pb-36">
         <div className="mb-6 sm:mb-8">
           <h1 className="text-2xl sm:text-3xl font-bold text-foreground mb-4 tracking-tight">Finalizar Compra</h1>
+
+          <MlCartOrders className="mb-6" />
+          <MlLabelMatchDialog order={mlDuplicate} onClose={() => setMlDuplicate(null)} />
           
           {/* Desktop Stepper */}
           <div className="hidden md:flex items-center justify-between mb-8 bg-card border rounded-xl p-4 shadow-sm">

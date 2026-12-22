@@ -1084,15 +1084,17 @@ async function buildUniversalOrderPayload(
     signedLabelUrl = order.ml_label_url;
   }
 
-  const tracking = order?.tracking_code || order?.tracking_number || (order?.ml_order_id ? 'BR104920492ML' : null);
+  // Valores de demonstração somente quando não há pedido real (modo teste)
+  const isDemoPayload = !order?.id;
+  const tracking = order?.tracking_code || order?.tracking_number || (isDemoPayload && order?.ml_order_id ? 'BR104920492ML' : null);
   const carrier = order?.ml_order_id ? 'Mercado Envios' : (order?.carrier || 'Mercado Envios');
   const hasLabel = !!signedLabelUrl || extraOptions?.event_reason === 'shipping_label_attached';
 
   // 8. Dados de Pagamento e Pix
-  const pixCode = order?.pix_qr_code || '00020101021226840014br.gov.bcb.pix2562pagamentos.lojafy.app/pix/qr/demo5204000053039865802BR5915LOJAFY TECNOLOGIA6009SAO PAULO62070503***6304ABCD';
-  const pixBase64 = order?.pix_qr_code_base64 || 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  const qrCodeImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(pixCode)}`;
-  const paymentUrl = `https://lojafy.app/pagamento/${effectiveOrderId}`;
+  const pixCode = order?.pix_qr_code || (isDemoPayload ? '00020101021226840014br.gov.bcb.pix2562pagamentos.lojafy.app/pix/qr/demo5204000053039865802BR5915LOJAFY TECNOLOGIA6009SAO PAULO62070503***6304ABCD' : null);
+  const pixBase64 = order?.pix_qr_code_base64 || (isDemoPayload ? 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' : null);
+  const qrCodeImageUrl = pixCode ? `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(pixCode)}` : null;
+  const paymentUrl = `${(Deno.env.get('PUBLIC_SITE_URL') || 'https://lojafy.app').replace(/\/$/, '')}/pagamento/${effectiveOrderId}`;
 
   // 9. Configurar event_reason e changes se for order.updated
   const isShippingLabelAttached = extraOptions?.event_reason === 'shipping_label_attached' || !!extraOptions?.changes?.shipping_label;
@@ -1104,7 +1106,7 @@ async function buildUniversalOrderPayload(
         attached: true,
         file_name: fileName,
         download_url: signedLabelUrl || `https://lojafy.app/storage/v1/object/sign/shipping-labels/${fileName}?token=demo`,
-        tracking_code: tracking || 'BR104920492ML',
+        tracking_code: tracking || (isDemoPayload ? 'BR104920492ML' : null),
         carrier: carrier,
       },
       previous_status: 'pendente',
@@ -1232,7 +1234,7 @@ async function buildUniversalOrderPayload(
     // Seção shipping para retrocompatibilidade
     shipping: {
       carrier: carrier,
-      tracking_code: tracking || (isShippingLabelAttached ? 'BR104920492ML' : null),
+      tracking_code: tracking || (isDemoPayload && isShippingLabelAttached ? 'BR104920492ML' : null),
       shipping_label_status: hasLabel ? 'ready' : 'pending',
       label_url: signedLabelUrl,
     },
@@ -1323,6 +1325,33 @@ Deno.serve(async (req) => {
       );
     }
 
+    // Operações sensíveis (URL arbitrária, teste, bypass de deduplicação, order.paid)
+    // exigem chamada interna (service role) ou usuário admin.
+    const isAdminOnly = !!overrideUrl || is_test || ignore_deduplication;
+    const isSensitive = isAdminOnly || event_type === 'order.paid';
+    if (isSensitive) {
+      const allowedRoles = isAdminOnly ? ['admin', 'super_admin'] : ['admin', 'super_admin', 'supplier'];
+      const authHeader = req.headers.get('authorization') ?? '';
+      let allowed = authHeader === `Bearer ${supabaseKey}`;
+      if (!allowed && authHeader.startsWith('Bearer ')) {
+        const { data: userData } = await supabase.auth.getUser(authHeader.slice(7));
+        if (userData?.user?.id) {
+          const { data: prof } = await supabase
+            .from('profiles')
+            .select('role')
+            .eq('user_id', userData.user.id)
+            .maybeSingle();
+          allowed = allowedRoles.includes(String(prof?.role ?? ''));
+        }
+      }
+      if (!allowed) {
+        return new Response(
+          JSON.stringify({ success: false, error: 'Não autorizado' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
     console.log(`[dispatch-webhook] Disparando evento: ${event_type}, is_test: ${is_test}, use_real_data: ${use_real_data}, overrideUrl: ${overrideUrl || 'none'}`);
 
     // Processamento do payload (Teste com dados reais vs Produção)
@@ -1350,7 +1379,10 @@ Deno.serve(async (req) => {
         if (enriched) {
           payload = { ...enriched, ...(payload || {}) };
         }
-      } else if ((event_type === 'order.created' || event_type === 'order.updated') && targetOrderId) {
+      } else if ([
+        'order.created', 'order.updated', 'order.pix_generated', 'order.payment_reminder',
+        'order.canceled', 'order.refunded', 'order.pending_review',
+      ].includes(event_type) && targetOrderId) {
         console.log(`[dispatch-webhook] Enriquecendo payload universal para ${event_type} (order: ${targetOrderId})`);
         const enriched = await buildUniversalOrderPayload(supabase, targetOrderId, {
           event_reason: body.event_reason || payload?.event_reason,
