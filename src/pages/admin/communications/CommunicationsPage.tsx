@@ -28,6 +28,25 @@ interface EmailSettings {
   admin_alert_emails: string[];
 }
 
+// Ordem em que as coisas acontecem na vida do pedido; origens fora da lista vão para o fim
+const LIFECYCLE = [
+  'ml_order.payment_required',   // venda chegou, PIX gerado
+  'ml_order.payment_reminder',   // 2h, 12h, 20h
+  'reseller.pending_ml_orders',  // resumo diário enquanto não paga
+  'ml_order.pix_regenerated',    // 24h: PIX venceu, novo PIX
+  'ml_order.paid',
+  'supplier.order_paid',
+  'supplier.orders_to_receive',
+  'ml_order.canceled',
+  'ml_order.credit',
+  'admin.alert',
+  'admin.daily_summary',
+];
+const lifecycleRank = (key: string) => {
+  const i = LIFECYCLE.indexOf(key);
+  return i === -1 ? LIFECYCLE.length : i;
+};
+
 const DEFAULT_HTML = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;color:#1f2937">
   <div style="border:1px solid #e5e7eb;padding:24px;border-radius:12px">
     <p>Olá!</p>
@@ -277,7 +296,11 @@ export default function CommunicationsPage() {
   const isHistory = section === 'historico';
   if (!current && !isSettings && !isHistory) return <Navigate to="/super-admin/comunicacao/revendedor" replace />;
 
-  const list = current ? comms.filter((c) => c.audience === current.audience) : [];
+  const list = current
+    ? comms
+      .filter((c) => c.audience === current.audience)
+      .sort((a, b) => lifecycleRank(a.origin_key) - lifecycleRank(b.origin_key) || a.created_at.localeCompare(b.created_at))
+    : [];
   const availableOrigins = current
     ? [...(catalog?.events ?? []), ...(catalog?.schedules ?? [])].filter((o) => o.audience === current.audience)
     : [];

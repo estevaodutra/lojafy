@@ -30,6 +30,7 @@ export interface Communication {
   schedule_time: string;
   schedule_days: number[];
   last_run_on: string | null;
+  created_at: string;
   channels: { email?: EmailChannel; webhook?: WebhookChannel };
   enabled: boolean;
   is_system: boolean;

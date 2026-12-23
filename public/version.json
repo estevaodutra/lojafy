@@ -1,7 +1,7 @@
 {
-  "hash": "d6a3dc55c71162f20a7425a769db36660199c85b",
-  "shortHash": "d6a3dc5",
-  "message": "feat(comunicacao): páginas em largura total e conteúdo em colunas",
+  "hash": "165df703122fee5306d52bf72cd4f293064f113a",
+  "shortHash": "165df70",
+  "message": "feat(comunicacao): lista e configuração na mesma página, sem trocar de tela",
   "author": "Estevão Dutra",
-  "timestamp": 1798042652788
+  "timestamp": 1798043414766
 }
