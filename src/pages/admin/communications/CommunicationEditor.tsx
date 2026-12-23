@@ -231,7 +231,7 @@ export function CommunicationEditor({ communication, catalog, open, onOpenChange
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto">
+      <DialogContent className="w-[95vw] max-w-5xl max-h-[92vh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             {draft.name}
@@ -250,7 +250,7 @@ export function CommunicationEditor({ communication, catalog, open, onOpenChange
           <Switch checked={draft.enabled} onCheckedChange={(v) => setDraft({ ...draft, enabled: v })} />
         </div>
 
-        <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === 'payload' && !payload) loadPayload(); }}>
+        <Tabs className="min-w-0" value={tab} onValueChange={(v) => { setTab(v); if (v === 'payload' && !payload) loadPayload(); }}>
           <TabsList className="grid grid-cols-3 w-full">
             <TabsTrigger value="origem">1. Origem</TabsTrigger>
             <TabsTrigger value="payload">2. Payload</TabsTrigger>
@@ -372,7 +372,7 @@ export function CommunicationEditor({ communication, catalog, open, onOpenChange
               </div>
             </div>
             {payloadNote && <p className="text-xs rounded-md bg-amber-50 text-amber-800 px-3 py-2">{payloadNote}</p>}
-            <pre className="rounded-lg border bg-muted/40 p-4 text-xs overflow-auto max-h-[480px]">
+            <pre className="rounded-lg border bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all overflow-y-auto max-h-[55vh]">
               {loadingPayload ? 'Montando payload...' : payload ? JSON.stringify(payload, null, 2) : 'Clique em Recarregar.'}
             </pre>
           </TabsContent>
@@ -508,7 +508,7 @@ export function CommunicationEditor({ communication, catalog, open, onOpenChange
                       <Send className="h-4 w-4" /> {testing === 'webhook' ? 'Enviando...' : 'Enviar payload de teste'}
                     </Button>
                     {webhookResult && (
-                      <pre className="flex-1 min-w-[240px] rounded-md border bg-muted/40 p-2 text-xs whitespace-pre-wrap max-h-40 overflow-auto">{webhookResult}</pre>
+                      <pre className="flex-1 min-w-[240px] rounded-md border bg-muted/40 p-2 text-xs whitespace-pre-wrap break-all max-h-40 overflow-auto">{webhookResult}</pre>
                     )}
                   </div>
                 </>

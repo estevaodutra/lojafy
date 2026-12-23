@@ -283,7 +283,7 @@ export function CommunicationHistory({ names }: { names: Record<string, string> 
       </Tabs>
 
       <Dialog open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[95vw] max-w-4xl max-h-[90vh] overflow-y-auto overflow-x-hidden">
           <DialogHeader>
             <DialogTitle>Payload transmitido</DialogTitle>
           </DialogHeader>
@@ -296,13 +296,13 @@ export function CommunicationHistory({ names }: { names: Record<string, string> 
                   {viewing.webhook_error ? ` · ${viewing.webhook_error}` : ''}
                 </p>
               )}
-              <pre className="rounded-lg border bg-muted/40 p-4 text-xs overflow-auto max-h-[560px]">
+              <pre className="rounded-lg border bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all overflow-y-auto max-h-[60vh]">
                 {JSON.stringify(viewing.payload, null, 2)}
               </pre>
               {viewing.webhook_response && (
                 <>
                   <p className="text-xs font-medium">Resposta do webhook</p>
-                  <pre className="rounded-lg border bg-muted/40 p-3 text-xs whitespace-pre-wrap max-h-40 overflow-auto">{viewing.webhook_response}</pre>
+                  <pre className="rounded-lg border bg-muted/40 p-3 text-xs whitespace-pre-wrap break-all max-h-40 overflow-auto">{viewing.webhook_response}</pre>
                 </>
               )}
             </div>

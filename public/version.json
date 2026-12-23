@@ -1,7 +1,7 @@
 {
-  "hash": "f50626410e27a9dc64788ad81fb3fddc97edca4e",
-  "shortHash": "f506264",
-  "message": "feat(email): variável link_pagamento no alerta interno do admin",
+  "hash": "f0f5612aaab514a5c9266946cf6b68629325102d",
+  "shortHash": "f0f5612",
+  "message": "feat(comunicacao): módulo Comunicação — origem → payload JSON → transmissão",
   "author": "Estevão Dutra",
-  "timestamp": 1798035148533
+  "timestamp": 1798040857409
 }
