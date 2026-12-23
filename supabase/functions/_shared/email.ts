@@ -112,6 +112,8 @@ export async function enqueueAdminAlert(supabase: any, params: {
         nome_parceiro: params.nomeParceiro ?? '-',
         detalhes: params.detalhes,
         link_admin: `${baseUrl}/super-admin/pedidos`,
+        // Página de checkout do pedido (/pagar/:id) — já carrega todos os dados do pedido
+        link_pagamento: params.orderId ? `${baseUrl}/pagar/${params.orderId}` : '-',
       },
     });
   }

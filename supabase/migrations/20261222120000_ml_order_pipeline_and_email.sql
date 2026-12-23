@@ -625,7 +625,7 @@ INSERT INTO public.email_templates (slug, name, description, audience, subject, 
   'Enviado aos e-mails de alerta do admin quando um pedido entra em pendência ou um evento falha.',
   'admin',
   '⚠️ [Lojafy] {{titulo}} — pedido #{{numero_pedido}}',
-  ARRAY['titulo','numero_pedido','numero_pedido_ml','nome_parceiro','detalhes','link_admin'],
+  ARRAY['titulo','numero_pedido','numero_pedido_ml','nome_parceiro','detalhes','link_admin','link_pagamento'],
   $html$<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto;color:#1f2937">
   <div style="border:2px solid #dc2626;padding:24px;border-radius:12px">
     <h2 style="margin-top:0;color:#dc2626">{{titulo}}</h2>
@@ -633,11 +633,17 @@ INSERT INTO public.email_templates (slug, name, description, audience, subject, 
     <p><strong>Parceiro:</strong> {{nome_parceiro}}</p>
     <p><strong>Detalhes:</strong></p>
     <pre style="white-space:pre-wrap;background:#f3f4f6;padding:12px;border-radius:8px;font-size:12px">{{detalhes}}</pre>
-    <p><a href="{{link_admin}}">Abrir no painel</a></p>
+    <p><a href="{{link_admin}}">Abrir no painel</a> · <a href="{{link_pagamento}}">Página de pagamento do pedido</a></p>
   </div>
 </div>$html$
 )
 ON CONFLICT (slug) DO NOTHING;
+
+-- Variáveis novas em templates já existentes (não altera assunto/HTML editados no painel)
+UPDATE public.email_templates
+   SET variables = array_append(variables, 'link_pagamento'), updated_at = now()
+ WHERE slug = 'admin_order_alert'
+   AND NOT ('link_pagamento' = ANY(variables));
 
 -- -----------------------------------------------------------------------------
 -- 8. Etapa "Pendência" na pipeline principal
