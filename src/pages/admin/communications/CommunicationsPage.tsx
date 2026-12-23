@@ -69,12 +69,16 @@ function EmailSettingsPanel({ gmail }: { gmail: boolean | null }) {
 
   if (!settings) return null;
   return (
-    <Card className="max-w-2xl">
+    <Card>
       <CardContent className="p-6 space-y-5">
-        <div className="flex items-center gap-2 font-medium"><Mail className="h-4 w-4" /> E-mail</div>
-        <p className="text-sm text-muted-foreground">
-          {gmail ? 'Enviado pela conta Gmail configurada nas Edge Functions.' : 'Gmail ainda não configurado nas Edge Functions: os e-mails ficam na fila.'}
-        </p>
+        <div>
+          <div className="flex items-center gap-2 font-medium"><Mail className="h-4 w-4" /> E-mail</div>
+          <p className="text-sm text-muted-foreground mt-1">
+            {gmail ? 'Enviado pela conta Gmail configurada nas Edge Functions.' : 'Gmail ainda não configurado nas Edge Functions: os e-mails ficam na fila.'}
+          </p>
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="space-y-5">
         <div className="flex items-center justify-between">
           <div>
             <Label>Envio de e-mails ativo</Label>
@@ -90,15 +94,17 @@ function EmailSettingsPanel({ gmail }: { gmail: boolean | null }) {
           <Label>Responder para (opcional)</Label>
           <Input value={settings.reply_to ?? ''} onChange={(e) => setSettings({ ...settings, reply_to: e.target.value })} placeholder="suporte@lojafy.app" />
         </div>
+        </div>
         <div className="space-y-1.5">
           <Label>E-mails da administração</Label>
           <Textarea
             value={alertEmails}
             onChange={(e) => setAlertEmails(e.target.value)}
             placeholder="operacao@lojafy.app, financeiro@lojafy.app"
-            className="min-h-[80px]"
+            className="min-h-[168px]"
           />
           <p className="text-xs text-muted-foreground">Destinatários das comunicações do público Administração (alertas e resumos).</p>
+        </div>
         </div>
         <Button onClick={save} className="gap-1.5"><Save className="h-4 w-4" /> Salvar configurações</Button>
       </CardContent>
@@ -155,7 +161,7 @@ function CommunicationSidebar({ title, list, base, onNew }: {
   onNew?: () => void;
 }) {
   return (
-    <aside className="lg:sticky lg:top-6 lg:self-start space-y-2">
+    <aside className="lg:sticky lg:top-0 lg:self-start space-y-2 lg:border-r lg:pr-5 lg:min-h-[calc(100vh-4rem)]">
       <NavLink to={base} end className="block px-2 text-xs uppercase tracking-wide text-muted-foreground hover:text-foreground">
         {title} · {list.length}
       </NavLink>
@@ -346,7 +352,7 @@ export default function CommunicationsPage() {
 
   if (current && commId) {
     return (
-      <div className="p-6 md:p-8 max-w-7xl mx-auto grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+      <div className="p-4 md:p-6 w-full grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
         <CommunicationSidebar
           title={current.title}
           list={list}
@@ -375,7 +381,7 @@ export default function CommunicationsPage() {
     ?? (isSettings ? 'Canal de e-mail e destinatários da administração.' : 'Tudo o que foi transmitido, com o payload de cada envio.');
 
   return (
-    <div className="p-6 md:p-8 max-w-6xl mx-auto space-y-6">
+    <div className="p-4 md:p-6 w-full space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
         <div>
           <p className="text-xs uppercase tracking-wide text-muted-foreground flex items-center gap-1.5">
@@ -404,12 +410,12 @@ export default function CommunicationsPage() {
             <div className="rounded-lg border p-3"><span className="font-medium">3. Transmissão</span><p className="text-xs text-muted-foreground">E-mail e/ou webhook (n8n → WhatsApp, grupos, CRM).</p></div>
           </div>
 
-          <div className="space-y-3">
+          <div className="grid gap-3 xl:grid-cols-2">
             {list.map((c) => (
               <CommunicationCard key={c.id} comm={c} catalog={catalog} onToggle={(v) => toggle(c, v)} onOpen={() => openComm(c)} />
             ))}
             {list.length === 0 && (
-              <Card>
+              <Card className="xl:col-span-2">
                 <CardContent className="p-8 text-center text-sm text-muted-foreground">
                   {availableOrigins.length === 0
                     ? 'Ainda não há origens (eventos ou agendamentos) para este público. Elas entram conforme as jornadas forem ligadas à plataforma.'

@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  db, nowInSaoPaulo, WEEKDAYS,
+  db, describeDays, nowInSaoPaulo, SECTIONS, WEEKDAYS,
   type Catalog, type Communication, type EmailTemplate,
 } from './types';
 
@@ -21,6 +21,8 @@ interface Props {
   onClose: () => void;
   onSaved: () => void;
 }
+
+const AUDIENCE_LABEL: Record<string, string> = Object.fromEntries(SECTIONS.map((x) => [x.audience, x.title]));
 
 function renderPreview(template: string, vars: Record<string, unknown>) {
   return template
@@ -267,61 +269,106 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
           </TabsList>
 
           {/* 1. Origem */}
-          <TabsContent value="origem" className="space-y-4 pt-2">
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Nome</Label>
-                <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Descrição</Label>
-                <Input value={draft.description ?? ''} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-              </div>
-            </div>
+          <TabsContent value="origem" className="pt-2">
+            <div className="grid gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <div className="space-y-5">
+                <section className="rounded-lg border p-5 space-y-4">
+                  <h2 className="text-sm font-semibold">Identificação</h2>
+                  <div className="space-y-1.5">
+                    <Label>Nome</Label>
+                    <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Descrição</Label>
+                    <Textarea
+                      value={draft.description ?? ''}
+                      onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                      className="min-h-[96px]"
+                    />
+                  </div>
+                </section>
 
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Tipo de origem</Label>
-                <Select
-                  value={draft.origin_type}
-                  disabled={draft.is_system}
-                  onValueChange={(v: 'event' | 'schedule') => setDraft({ ...draft, origin_type: v, origin_key: '' })}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="event">Evento — quando algo acontece</SelectItem>
-                    <SelectItem value="schedule">Agendamento — recorrente</SelectItem>
-                  </SelectContent>
-                </Select>
+                <section className="rounded-lg border p-5 space-y-3">
+                  <h2 className="text-sm font-semibold">Resumo</h2>
+                  <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-2.5 text-sm">
+                    <dt className="text-muted-foreground">Público</dt>
+                    <dd>{AUDIENCE_LABEL[draft.audience] ?? draft.audience}</dd>
+                    <dt className="text-muted-foreground">Origem</dt>
+                    <dd className="flex items-center gap-1.5">
+                      {draft.origin_type === 'event' ? <Zap className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
+                      {originInfo?.label ?? draft.origin_key}
+                      {draft.origin_type === 'schedule' && ` · ${describeDays(draft.schedule_days)} às ${draft.schedule_time}`}
+                    </dd>
+                    <dt className="text-muted-foreground">E-mail</dt>
+                    <dd className="flex items-center gap-1.5">
+                      <span className={`h-2 w-2 rounded-full ${email.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`} />
+                      {email.enabled ? (templates.find((t) => t.slug === email.template_slug)?.name ?? 'Sem template') : 'Desligado'}
+                    </dd>
+                    <dt className="text-muted-foreground">Webhook</dt>
+                    <dd className="flex items-center gap-1.5 min-w-0">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${webhook.enabled && webhook.url ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`} />
+                      <span className="truncate">{webhook.enabled ? (webhook.url || 'Sem URL') : 'Desligado'}</span>
+                    </dd>
+                  </dl>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button variant="outline" size="sm" onClick={() => { setTab('payload'); if (!payload) loadPayload(); }} className="gap-1.5">
+                      <Braces className="h-3.5 w-3.5" /> Ver payload
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setTab('transmissao')} className="gap-1.5">
+                      <Send className="h-3.5 w-3.5" /> Configurar transmissão
+                    </Button>
+                  </div>
+                </section>
               </div>
-              <div className="space-y-1.5">
-                <Label>{draft.origin_type === 'event' ? 'Evento' : 'Fonte dos dados'}</Label>
-                <Select
-                  value={draft.origin_key}
-                  disabled={draft.is_system}
-                  onValueChange={(v) => { setDraft({ ...draft, origin_key: v }); setPayload(null); }}
-                >
-                  <SelectTrigger><SelectValue placeholder="Escolha" /></SelectTrigger>
-                  <SelectContent>
-                    {origins.map((o) => <SelectItem key={o.key} value={o.key}>{o.label}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            {originInfo && (
-              <p className="text-sm text-muted-foreground flex items-start gap-2">
-                {draft.origin_type === 'event' ? <Zap className="h-4 w-4 mt-0.5 shrink-0" /> : <Clock className="h-4 w-4 mt-0.5 shrink-0" />}
-                <span>{originInfo.description} <code className="text-xs">{originInfo.key}</code></span>
-              </p>
-            )}
-            {draft.is_system && (
-              <p className="text-xs text-muted-foreground">
-                Comunicação de sistema: a origem é fixa porque está ligada à esteira de pedidos. Canais, template e ativação podem ser alterados.
-              </p>
-            )}
+
+              <section className="rounded-lg border p-5 space-y-4">
+                <h2 className="text-sm font-semibold">De onde vem</h2>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label>Tipo de origem</Label>
+                    <Select
+                      value={draft.origin_type}
+                      disabled={draft.is_system}
+                      onValueChange={(v: 'event' | 'schedule') => setDraft({ ...draft, origin_type: v, origin_key: '' })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="event">Evento — quando algo acontece</SelectItem>
+                        <SelectItem value="schedule">Agendamento — recorrente</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>{draft.origin_type === 'event' ? 'Evento' : 'Fonte dos dados'}</Label>
+                    <Select
+                      value={draft.origin_key}
+                      disabled={draft.is_system}
+                      onValueChange={(v) => { setDraft({ ...draft, origin_key: v }); setPayload(null); }}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Escolha" /></SelectTrigger>
+                      <SelectContent>
+                        {origins.map((o) => <SelectItem key={o.key} value={o.key}>{o.label}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                {originInfo && (
+                  <div className="rounded-lg bg-muted/40 p-4 text-sm flex items-start gap-2.5">
+                    {draft.origin_type === 'event' ? <Zap className="h-4 w-4 mt-0.5 shrink-0" /> : <Clock className="h-4 w-4 mt-0.5 shrink-0" />}
+                    <div className="space-y-1 min-w-0">
+                      <p>{originInfo.description}</p>
+                      <code className="text-xs text-muted-foreground break-all">{originInfo.key}</code>
+                    </div>
+                  </div>
+                )}
+                {draft.is_system && (
+                  <p className="text-xs text-muted-foreground">
+                    Comunicação de sistema: a origem é fixa porque está ligada à esteira de pedidos. Canais, template e ativação podem ser alterados.
+                  </p>
+                )}
 
             {draft.origin_type === 'schedule' && (
-              <div className="rounded-lg border p-4 space-y-3">
+              <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
                 <div className="flex flex-wrap items-end gap-4">
                   <div className="space-y-1.5">
                     <Label>Horário (Brasília)</Label>
@@ -363,12 +410,14 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
                 </p>
               </div>
             )}
+              </section>
+            </div>
           </TabsContent>
 
           {/* 2. Payload */}
           <TabsContent value="payload" className="space-y-3 pt-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm text-muted-foreground max-w-2xl">
+              <p className="text-sm text-muted-foreground">
                 JSON montado com o dado real mais recente. É exatamente o que vai no corpo do webhook; os campos de <code>vars</code> são os usados no e-mail.
               </p>
               <div className="flex gap-2">
@@ -381,7 +430,7 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
               </div>
             </div>
             {payloadNote && <p className="text-xs rounded-md bg-amber-50 text-amber-800 px-3 py-2">{payloadNote}</p>}
-            <pre className="rounded-lg border bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all overflow-y-auto max-h-[65vh]">
+            <pre className="rounded-lg border bg-muted/40 p-4 text-xs leading-relaxed whitespace-pre-wrap break-all overflow-y-auto min-h-[320px] max-h-[calc(100vh-320px)]">
               {loadingPayload ? 'Montando payload...' : payload ? JSON.stringify(payload, null, 2) : 'Clique em Recarregar.'}
             </pre>
           </TabsContent>
@@ -460,7 +509,7 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
                             ref={htmlRef}
                             value={tplDraft.html}
                             onChange={(e) => setTplDraft({ ...tplDraft, html: e.target.value })}
-                            className="font-mono text-xs min-h-[300px]"
+                            className="font-mono text-xs min-h-[380px]"
                             spellCheck={false}
                           />
                         </div>
@@ -478,7 +527,7 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
                           title="Pré-visualização do e-mail"
                           srcDoc={renderPreview(tplDraft.html, vars)}
                           sandbox=""
-                          className="w-full h-[440px] rounded-md border bg-white"
+                          className="w-full h-[560px] rounded-md border bg-white"
                         />
                       </div>
                     </div>
