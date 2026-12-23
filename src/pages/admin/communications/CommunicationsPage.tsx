@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Navigate, NavLink, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
-  AlertTriangle, CheckCircle2, Clock, Mail, MessagesSquare, Plus, Save, Settings2, Webhook, Zap,
+  AlertTriangle, CheckCircle2, Clock, Mail, MessagesSquare, Plus, Save, Zap,
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Badge } from '@/components/ui/badge';
@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { CommunicationEditor } from './CommunicationEditor';
 import { CommunicationHistory } from './CommunicationHistory';
 import {
-  db, describeDays, nowInSaoPaulo, SECTIONS,
+  db, SECTIONS,
   type Audience, type Catalog, type Communication,
 } from './types';
 
@@ -112,78 +112,38 @@ function EmailSettingsPanel({ gmail }: { gmail: boolean | null }) {
   );
 }
 
-function CommunicationCard({ comm, catalog, onToggle, onOpen }: {
-  comm: Communication;
-  catalog: Catalog | null;
-  onToggle: (v: boolean) => void;
-  onOpen: () => void;
-}) {
-  const origin = [...(catalog?.events ?? []), ...(catalog?.schedules ?? [])].find((o) => o.key === comm.origin_key);
-  const email = comm.channels?.email;
-  const webhook = comm.channels?.webhook;
-  return (
-    <Card className={comm.enabled ? '' : 'opacity-75'}>
-      <CardContent className="p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <button type="button" onClick={onOpen} className="text-left flex-1 min-w-0">
-          <div className="font-medium">{comm.name}</div>
-          {comm.description && <div className="text-sm text-muted-foreground">{comm.description}</div>}
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {comm.origin_type === 'event' ? (
-              <Badge variant="outline" className="gap-1"><Zap className="h-3 w-3" /> Evento: {origin?.label ?? comm.origin_key}</Badge>
-            ) : (
-              <Badge variant="outline" className="gap-1">
-                <Clock className="h-3 w-3" /> {origin?.label ?? comm.origin_key} · {describeDays(comm.schedule_days)} às {comm.schedule_time}
-              </Badge>
-            )}
-            <Badge className={email?.enabled ? 'bg-blue-100 text-blue-800 gap-1' : 'bg-muted text-muted-foreground gap-1'}>
-              <Mail className="h-3 w-3" /> E-mail {email?.enabled ? '' : 'off'}
-            </Badge>
-            <Badge className={webhook?.enabled && webhook.url ? 'bg-violet-100 text-violet-800 gap-1' : 'bg-muted text-muted-foreground gap-1'}>
-              <Webhook className="h-3 w-3" /> Webhook {webhook?.enabled && webhook.url ? '' : 'off'}
-            </Badge>
-          </div>
-        </button>
-        <div className="flex items-center gap-3">
-          <Switch checked={comm.enabled} onCheckedChange={onToggle} />
-          <Button variant="outline" size="sm" onClick={onOpen} className="gap-1.5">
-            <Settings2 className="h-3.5 w-3.5" /> Configurar
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-function CommunicationSidebar({ title, list, base, onNew }: {
-  title: string;
+function CommunicationSidebar({ list, selectedId, onSelect, onNew }: {
   list: Communication[];
-  base: string;
+  selectedId: string | null;
+  onSelect: (c: Communication) => void;
   onNew?: () => void;
 }) {
   return (
-    <aside className="lg:sticky lg:top-0 lg:self-start space-y-2 lg:border-r lg:pr-5 lg:min-h-[calc(100vh-4rem)]">
-      <NavLink to={base} end className="block px-2 text-xs uppercase tracking-wide text-muted-foreground hover:text-foreground">
-        {title} · {list.length}
-      </NavLink>
+    <aside className="lg:sticky lg:top-0 lg:self-start space-y-2 lg:border-r lg:pr-5">
+      <p className="px-2 text-xs uppercase tracking-wide text-muted-foreground">Comunicações · {list.length}</p>
       <nav className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
-        {list.map((c) => (
-          <NavLink
-            key={c.id}
-            to={`${base}/${c.id}`}
-            className={({ isActive }) => `flex min-w-[200px] items-start gap-2 rounded-md px-2.5 py-2 text-sm transition-colors lg:min-w-0 ${
-              isActive ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted'
-            }`}
-          >
-            {c.origin_type === 'event'
-              ? <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />
-              : <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />}
-            <span className="flex-1 leading-snug">{c.name}</span>
-            <span
-              title={c.enabled ? 'Ativa' : 'Desligada'}
-              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${c.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`}
-            />
-          </NavLink>
-        ))}
+        {list.map((c) => {
+          const active = c.id === selectedId;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => onSelect(c)}
+              className={`flex min-w-[200px] items-start gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors lg:min-w-0 ${
+                active ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted'
+              }`}
+            >
+              {c.origin_type === 'event'
+                ? <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />
+                : <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />}
+              <span className="flex-1 leading-snug">{c.name}</span>
+              <span
+                title={c.enabled ? 'Ativa' : 'Desligada'}
+                className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${c.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`}
+              />
+            </button>
+          );
+        })}
       </nav>
       {onNew && (
         <Button variant="outline" size="sm" onClick={onNew} className="w-full gap-1.5">
@@ -291,7 +251,8 @@ function NewCommunicationDialog({ audience, catalog, open, onOpenChange, onCreat
 
 export default function CommunicationsPage() {
   const { section = 'revendedor', commId } = useParams();
-  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [loaded, setLoaded] = useState(false);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [comms, setComms] = useState<Communication[]>([]);
   const [creating, setCreating] = useState(false);
@@ -300,6 +261,7 @@ export default function CommunicationsPage() {
     const { data, error } = await db.from('communications').select('*').order('created_at');
     if (error) toast.error('Erro ao carregar comunicações: ' + error.message);
     setComms(data ?? []);
+    setLoaded(true);
   };
 
   useEffect(() => {
@@ -320,61 +282,10 @@ export default function CommunicationsPage() {
     ? [...(catalog?.events ?? []), ...(catalog?.schedules ?? [])].filter((o) => o.audience === current.audience)
     : [];
 
-  const toggle = async (comm: Communication, enabled: boolean) => {
-    const patch: Record<string, unknown> = { enabled, updated_at: new Date().toISOString() };
-    // Agendamento ligado depois do horário de hoje: começa amanhã
-    if (enabled && comm.origin_type === 'schedule') {
-      const now = nowInSaoPaulo();
-      if (now.time >= comm.schedule_time) patch.last_run_on = now.date;
-    }
-    const { error } = await db.from('communications').update(patch).eq('id', comm.id);
-    if (error) {
-      toast.error('Erro: ' + error.message);
-      return;
-    }
-    toast.success(enabled ? 'Comunicação ativada' : 'Comunicação desligada');
-    load();
-  };
-
-  const base = `/super-admin/comunicacao/${section}`;
-  const openComm = (c: Communication) => navigate(`${base}/${c.id}`);
-  const editing = commId ? comms.find((c) => c.id === commId) ?? null : null;
-
-  const newDialog = current && (
-    <NewCommunicationDialog
-      audience={current.audience}
-      catalog={catalog}
-      open={creating}
-      onOpenChange={setCreating}
-      onCreated={(c) => { setCreating(false); load(); openComm(c); }}
-    />
-  );
-
-  if (current && commId) {
-    return (
-      <div className="p-4 md:p-6 w-full grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
-        <CommunicationSidebar
-          title={current.title}
-          list={list}
-          base={base}
-          onNew={availableOrigins.length > 0 ? () => setCreating(true) : undefined}
-        />
-        {editing ? (
-          <CommunicationEditor
-            communication={editing}
-            catalog={catalog}
-            onClose={() => navigate(base)}
-            onSaved={load}
-          />
-        ) : (
-          <div className="text-sm text-muted-foreground">
-            {comms.length ? 'Comunicação não encontrada neste público.' : 'Carregando...'}
-          </div>
-        )}
-        {newDialog}
-      </div>
-    );
-  }
+  // Seleção fica na própria página (?c=id): trocar de comunicação não muda de tela
+  const selectedId = searchParams.get('c') ?? commId ?? list[0]?.id ?? null;
+  const editing = list.find((c) => c.id === selectedId) ?? list[0] ?? null;
+  const select = (c: Communication) => setSearchParams({ c: c.id }, { replace: true });
 
   const title = current?.title ?? (isSettings ? 'Configurações' : 'Histórico');
   const subtitle = current?.description
@@ -410,28 +321,35 @@ export default function CommunicationsPage() {
             <div className="rounded-lg border p-3"><span className="font-medium">3. Transmissão</span><p className="text-xs text-muted-foreground">E-mail e/ou webhook (n8n → WhatsApp, grupos, CRM).</p></div>
           </div>
 
-          <div className="grid gap-3 xl:grid-cols-2">
-            {list.map((c) => (
-              <CommunicationCard key={c.id} comm={c} catalog={catalog} onToggle={(v) => toggle(c, v)} onOpen={() => openComm(c)} />
-            ))}
-            {list.length === 0 && (
-              <Card className="xl:col-span-2">
-                <CardContent className="p-8 text-center text-sm text-muted-foreground">
-                  {availableOrigins.length === 0
+          {list.length === 0 ? (
+            <Card>
+              <CardContent className="p-8 text-center text-sm text-muted-foreground">
+                {!loaded
+                  ? 'Carregando...'
+                  : availableOrigins.length === 0
                     ? 'Ainda não há origens (eventos ou agendamentos) para este público. Elas entram conforme as jornadas forem ligadas à plataforma.'
                     : 'Nenhuma comunicação para este público ainda. Crie a primeira em "Nova comunicação".'}
-                </CardContent>
-              </Card>
-            )}
-          </div>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
+              <CommunicationSidebar list={list} selectedId={editing?.id ?? null} onSelect={select} />
+              {editing && <CommunicationEditor communication={editing} catalog={catalog} onSaved={load} />}
+            </div>
+          )}
 
-          {newDialog}
+          <NewCommunicationDialog
+            audience={current.audience}
+            catalog={catalog}
+            open={creating}
+            onOpenChange={setCreating}
+            onCreated={(c) => { setCreating(false); load(); select(c); }}
+          />
         </>
       )}
 
       {isSettings && <EmailSettingsPanel gmail={catalog?.gmail_configured ?? null} />}
       {isHistory && <CommunicationHistory names={names} />}
-
     </div>
   );
 }

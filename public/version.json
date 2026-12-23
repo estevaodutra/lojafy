@@ -1,7 +1,7 @@
 {
-  "hash": "59c1d72a579f6c3862bbedc57f527822c7a240de",
-  "shortHash": "59c1d72",
-  "message": "feat(comunicacao): editor vira página com sidebar das comunicações do público",
+  "hash": "d6a3dc55c71162f20a7425a769db36660199c85b",
+  "shortHash": "d6a3dc5",
+  "message": "feat(comunicacao): páginas em largura total e conteúdo em colunas",
   "author": "Estevão Dutra",
-  "timestamp": 1798042030212
+  "timestamp": 1798042652788
 }

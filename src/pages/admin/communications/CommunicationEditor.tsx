@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowLeft, Braces, Clock, Copy, Mail, Play, RefreshCw, Save, Send, Webhook, Zap } from 'lucide-react';
+import { Braces, Clock, Copy, Mail, Play, RefreshCw, Save, Send, Webhook, Zap } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,6 @@ import {
 interface Props {
   communication: Communication | null;
   catalog: Catalog | null;
-  onClose: () => void;
   onSaved: () => void;
 }
 
@@ -30,7 +29,7 @@ function renderPreview(template: string, vars: Record<string, unknown>) {
     .replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => (k in vars ? String(vars[k] ?? '') : `{{${k}}}`));
 }
 
-export function CommunicationEditor({ communication, catalog, onClose, onSaved }: Props) {
+export function CommunicationEditor({ communication, catalog, onSaved }: Props) {
   const [draft, setDraft] = useState<Communication | null>(null);
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [tplDraft, setTplDraft] = useState<EmailTemplate | null>(null);
@@ -236,16 +235,13 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
 
   return (
     <div className="min-w-0 space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <button type="button" onClick={onClose} className="mb-2 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <ArrowLeft className="h-3.5 w-3.5" /> Todas as comunicações
-          </button>
-          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight">
+          <h2 className="flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight">
             {draft.name}
             {draft.is_system && <Badge variant="outline" className="text-[10px] font-normal">sistema</Badge>}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">Origem → payload JSON → transmissão. Salve para aplicar.</p>
+          </h2>
+          {draft.description && <p className="mt-0.5 text-sm text-muted-foreground">{draft.description}</p>}
         </div>
         <div className="flex items-center gap-3">
           <label className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
@@ -576,7 +572,6 @@ export function CommunicationEditor({ communication, catalog, onClose, onSaved }
         </Tabs>
 
         <div className="flex justify-end gap-2 border-t pt-4">
-          <Button variant="outline" onClick={onClose}>Voltar</Button>
           <Button onClick={save} disabled={saving} className="gap-1.5">
             <Save className="h-4 w-4" /> {saving ? 'Salvando...' : 'Salvar'}
           </Button>
