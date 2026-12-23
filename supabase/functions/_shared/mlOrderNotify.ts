@@ -1,6 +1,7 @@
 // Notificações padronizadas do ciclo de vida de pedidos Mercado Livre:
 // e-mail (fila interna) + evento de webhook (CRM/n8n) + notificação in-app.
 import { enqueueEmail, enqueueAdminAlert, type EmailVars } from './email.ts';
+import { buildOrderData, emitCommunicationEvent, emitSupplierOrderEvent } from './communications.ts';
 
 export type MlOrderEvent =
   | 'payment_required'   // venda chegou, PIX gerado
@@ -49,7 +50,7 @@ function formatDateBR(iso?: string | null): string {
   return new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
 }
 
-async function loadContext(supabase: any, orderId: string) {
+export async function loadContext(supabase: any, orderId: string) {
   const { data: order } = await supabase.from('orders').select('*').eq('id', orderId).maybeSingle();
   if (!order) return null;
 
@@ -119,10 +120,34 @@ export async function notifyMlOrder(supabase: any, orderId: string, event: MlOrd
     const vars = buildOrderVars(ctx, opts.extraVars);
     const dedupe = opts.dedupeKey ?? `${orderId}:${event}`;
 
-    // 1. E-mail ao parceiro
+    // 1. Comunicação ao parceiro (módulo Comunicação: e-mail e/ou webhook, com o payload completo).
+    //    Sem comunicação cadastrada para o evento, cai no envio antigo para nada se perder.
     const slug = EMAIL_TEMPLATE[event];
     if (slug) {
-      await enqueueEmail(supabase, { slug, to: ctx.email, vars, orderId, dedupeKey: dedupe });
+      let handled = false;
+      try {
+        const built = await buildOrderData(supabase, ctx.order);
+        const extra = { event_reason: opts.eventReason ?? event, ...(opts.extraVars ?? {}) };
+        const r = await emitCommunicationEvent(supabase, `ml_order.${event}`, {
+          dedupeKey: dedupe,
+          recipients: [built.reseller],
+          orderId,
+          data: { ...built.data, event: extra },
+          vars,
+          legacyEmailKey: () => dedupe,
+        });
+        handled = r.handled;
+
+        // Pedido pago: avisa cada fornecedor com produtos no pedido
+        if (event === 'paid') {
+          await emitSupplierOrderEvent(supabase, 'supplier.order_paid', ctx.order, built, `${orderId}:supplier_paid`);
+        }
+      } catch (e) {
+        console.warn('[mlOrderNotify] Falha no módulo Comunicação, usando envio direto:', e);
+      }
+      if (!handled) {
+        await enqueueEmail(supabase, { slug, to: ctx.email, vars, orderId, dedupeKey: dedupe });
+      }
     }
 
     // 2. Evento de webhook (CRM / grupo do parceiro)

@@ -2,6 +2,7 @@
 // Os e-mails são enfileirados e enviados pelo email-outbox-processor (cron a cada 2 min
 // e disparo imediato após enfileirar), com nova tentativa automática em caso de falha.
 import { internalHeaders } from './internalAuth.ts';
+import { buildOrderData, emitCommunicationEvent } from './communications.ts';
 
 export type EmailVars = Record<string, string | number | null | undefined>;
 
@@ -98,6 +99,39 @@ export async function enqueueAdminAlert(supabase: any, params: {
   const settings = await getEmailSettings(supabase);
   const recipients: string[] = settings.admin_alert_emails ?? [];
   const baseUrl = (Deno.env.get('PUBLIC_SITE_URL') || 'https://lojafy.app').replace(/\/$/, '');
+  const vars: EmailVars = {
+    titulo: params.titulo,
+    numero_pedido: params.numeroPedido ?? '-',
+    numero_pedido_ml: params.numeroPedidoMl ?? '-',
+    nome_parceiro: params.nomeParceiro ?? '-',
+    detalhes: params.detalhes,
+    link_admin: `${baseUrl}/super-admin/pedidos`,
+    // Página de checkout do pedido (/pagar/:id) — já carrega todos os dados do pedido
+    link_pagamento: params.orderId ? `${baseUrl}/pagar/${params.orderId}` : '-',
+  };
+
+  // Módulo Comunicação (e-mail e/ou webhook com o payload completo)
+  try {
+    let orderData: Record<string, unknown> = {};
+    if (params.orderId) {
+      const { data: order } = await supabase.from('orders').select('*').eq('id', params.orderId).maybeSingle();
+      if (order) orderData = (await buildOrderData(supabase, order)).data;
+    }
+    const r = await emitCommunicationEvent(supabase, 'admin.alert', {
+      dedupeKey: params.dedupeKey,
+      recipients: [{
+        type: 'admin', id: null, name: 'Equipe Lojafy',
+        emails: recipients.filter((e) => e.includes('@')), phone: null,
+      }],
+      orderId: params.orderId ?? null,
+      data: { ...orderData, alert: { titulo: params.titulo, detalhes: params.detalhes } },
+      vars,
+      legacyEmailKey: (to) => `${params.dedupeKey}:${to}`,
+    });
+    if (r.handled) return;
+  } catch (e) {
+    console.warn('[email] Falha no módulo Comunicação, usando envio direto:', e);
+  }
 
   for (const to of recipients) {
     await enqueueEmail(supabase, {
@@ -105,16 +139,7 @@ export async function enqueueAdminAlert(supabase: any, params: {
       to,
       orderId: params.orderId,
       dedupeKey: `${params.dedupeKey}:${to}`,
-      vars: {
-        titulo: params.titulo,
-        numero_pedido: params.numeroPedido ?? '-',
-        numero_pedido_ml: params.numeroPedidoMl ?? '-',
-        nome_parceiro: params.nomeParceiro ?? '-',
-        detalhes: params.detalhes,
-        link_admin: `${baseUrl}/super-admin/pedidos`,
-        // Página de checkout do pedido (/pagar/:id) — já carrega todos os dados do pedido
-        link_pagamento: params.orderId ? `${baseUrl}/pagar/${params.orderId}` : '-',
-      },
+      vars,
     });
   }
 }

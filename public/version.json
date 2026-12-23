@@ -1,7 +1,7 @@
 {
-  "hash": "e474fd44e35475497a5642a26837644cee93c47d",
-  "shortHash": "e474fd4",
-  "message": "Merge pull request #4 from estevaodutra/fix/webhook-test-latest-paid-order",
+  "hash": "f50626410e27a9dc64788ad81fb3fddc97edca4e",
+  "shortHash": "f506264",
+  "message": "feat(email): variável link_pagamento no alerta interno do admin",
   "author": "Estevão Dutra",
-  "timestamp": 1797981553986
+  "timestamp": 1798035148533
 }

@@ -244,3 +244,9 @@ verify_jwt = false
 
 [functions.email-admin]
 verify_jwt = false
+
+[functions.communication-processor]
+verify_jwt = false
+
+[functions.communication-admin]
+verify_jwt = false

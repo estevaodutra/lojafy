@@ -73,6 +73,9 @@ jobs:
           echo "==> aplicando esteira de pedidos ML + e-mail transacional"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < "/root/lojafy-deploy/migrations/20261222120000_ml_order_pipeline_and_email.sql"
+          echo "==> aplicando módulo Comunicação (origem → payload → transmissão)"
+          $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < "/root/lojafy-deploy/migrations/20261223120000_communications.sql"
 
           echo "==> verificando tabela do onboarding"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \

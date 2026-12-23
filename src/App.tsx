@@ -93,7 +93,7 @@ const Logistica = lazy(() => import("./pages/admin/Logistica"));
 const Catalogo = lazy(() => import("./pages/admin/Catalogo"));
 const Clientes = lazy(() => import("./pages/admin/Clientes"));
 const AdminOnboardingResource = lazy(() => import("./pages/admin/OnboardingResource"));
-const AdminEmailTemplates = lazy(() => import("./pages/admin/EmailTemplates"));
+const AdminCommunications = lazy(() => import("./pages/admin/communications/CommunicationsPage"));
 const Design = lazy(() => import("./pages/admin/Design"));
 const Configuracoes = lazy(() => import("./pages/admin/Configuracoes"));
 const Plataforma = lazy(() => import("./pages/admin/Plataforma"));
@@ -430,7 +430,9 @@ const App = () => {
                   <Route path="apps/campos-personalizados" element={<AdminCustomFields />} />
                   <Route path="recursos" element={<AdminApps />} />
                   <Route path="recursos/onboarding" element={<AdminOnboardingResource />} />
-                  <Route path="recursos/emails" element={<AdminEmailTemplates />} />
+                  <Route path="comunicacao" element={<Navigate to="/super-admin/comunicacao/revendedor" replace />} />
+                  <Route path="comunicacao/:section" element={<AdminCommunications />} />
+                  <Route path="recursos/emails" element={<Navigate to="/super-admin/comunicacao/revendedor" replace />} />
                   <Route path="recursos/webhooks" element={<AdminWebhooks />} />
                   <Route path="recursos/logs-alteracoes" element={<AdminAuditLogs />} />
                   <Route path="recursos/campos-personalizados" element={<AdminCustomFields />} />

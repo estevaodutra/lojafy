@@ -148,3 +148,33 @@ WHERE o.ml_order_id IS NOT NULL
   AND o.payment_method = 'mercadolivre'
 ORDER BY o.created_at DESC;
 ```
+
+## Módulo Comunicação (Super Admin › Comunicação)
+
+Toda comunicação tem três etapas:
+
+1. **Origem** — um *evento* da plataforma ou um *agendamento* recorrente (horário de Brasília + dias da semana).
+2. **Payload** — JSON com todo o contexto, montado em `_shared/communications.ts`:
+   `{ event, timestamp, communication, origin, recipient, data, vars }`.
+   `data` traz pedido, itens, revendedor, fornecedores e links; `vars` são os valores planos usados no template de e-mail.
+3. **Transmissão** — e-mail (fila `email_outbox`) e/ou webhook (POST do payload; cabeçalhos `X-Lojafy-Event`,
+   `X-Lojafy-Communication` e, com segredo, `X-Lojafy-Signature: sha256=<HMAC do corpo>`; 5 tentativas: 1, 5, 15, 60, 180 min).
+
+Organizado por público: Revendedor, Fornecedor, Cliente, Administração. Cada envio fica em `communication_dispatches`
+(com o payload) e aparece em Comunicação › Histórico.
+
+| Origem | Tipo | Público |
+|---|---|---|
+| `ml_order.payment_required`, `payment_reminder`, `pix_regenerated`, `paid`, `canceled`, `credit` | evento | Revendedor |
+| `supplier.order_paid` | evento (um envio por fornecedor do pedido) | Fornecedor |
+| `admin.alert` | evento | Administração |
+| `reseller.pending_ml_orders` | agendamento (um envio por revendedor) | Revendedor |
+| `supplier.orders_to_receive` | agendamento (um envio por fornecedor) | Fornecedor |
+| `admin.daily_summary` | agendamento | Administração |
+
+- As comunicações de sistema (`is_system`) reproduzem os e-mails que já existiam e mantêm as mesmas chaves de dedupe.
+- Se o módulo não tiver comunicação cadastrada para um evento (ou falhar), o envio antigo é usado — nada se perde.
+- `communication-processor` (cron 2 min) roda os agendamentos do dia e entrega os webhooks pendentes.
+- `communication-admin`: catálogo, payload de exemplo (dado real mais recente), teste por e-mail/webhook e "Executar agora".
+- Novas origens entram em `COMM_EVENTS` / `COMM_SCHEDULES` (`_shared/communications.ts`) e são disparadas com
+  `emitCommunicationEvent` ou por uma fonte em `collectScheduledItems`.

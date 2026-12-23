@@ -25,7 +25,13 @@ import {
   Bell, 
   Headphones,
   AlertCircle,
-  Settings2
+  Settings2,
+  MessagesSquare,
+  Store,
+  Factory,
+  UserRound,
+  ShieldCheck,
+  History
 } from 'lucide-react';
 import {
   Sidebar,
@@ -112,6 +118,20 @@ export const SuperAdminSidebar: React.FC = () => {
             url="/super-admin/chat-suporte"
             aliases={['/super-admin/chat']}
             icon={MessageSquare}
+          />
+
+          {/* Comunicação (Collapse): origem → payload → transmissão, por público */}
+          <LojafySidebarCollapse
+            title="Comunicação"
+            icon={MessagesSquare}
+            items={[
+              { title: 'Revendedor', url: '/super-admin/comunicacao/revendedor', icon: Store },
+              { title: 'Fornecedor', url: '/super-admin/comunicacao/fornecedor', icon: Factory },
+              { title: 'Cliente', url: '/super-admin/comunicacao/cliente', icon: UserRound },
+              { title: 'Administração', url: '/super-admin/comunicacao/administracao', icon: ShieldCheck },
+              { title: 'Configurações', url: '/super-admin/comunicacao/configuracoes', icon: Settings2 },
+              { title: 'Histórico', url: '/super-admin/comunicacao/historico', icon: History },
+            ]}
           />
 
           {/* 06. Financeiro (Collapse) */}
