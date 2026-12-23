@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Navigate, NavLink, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   AlertTriangle, CheckCircle2, Clock, Mail, MessagesSquare, Plus, Save, Settings2, Webhook, Zap,
@@ -148,6 +148,46 @@ function CommunicationCard({ comm, catalog, onToggle, onOpen }: {
   );
 }
 
+function CommunicationSidebar({ title, list, base, onNew }: {
+  title: string;
+  list: Communication[];
+  base: string;
+  onNew?: () => void;
+}) {
+  return (
+    <aside className="lg:sticky lg:top-6 lg:self-start space-y-2">
+      <NavLink to={base} end className="block px-2 text-xs uppercase tracking-wide text-muted-foreground hover:text-foreground">
+        {title} · {list.length}
+      </NavLink>
+      <nav className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+        {list.map((c) => (
+          <NavLink
+            key={c.id}
+            to={`${base}/${c.id}`}
+            className={({ isActive }) => `flex min-w-[200px] items-start gap-2 rounded-md px-2.5 py-2 text-sm transition-colors lg:min-w-0 ${
+              isActive ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted'
+            }`}
+          >
+            {c.origin_type === 'event'
+              ? <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />
+              : <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-70" />}
+            <span className="flex-1 leading-snug">{c.name}</span>
+            <span
+              title={c.enabled ? 'Ativa' : 'Desligada'}
+              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${c.enabled ? 'bg-emerald-500' : 'bg-muted-foreground/30'}`}
+            />
+          </NavLink>
+        ))}
+      </nav>
+      {onNew && (
+        <Button variant="outline" size="sm" onClick={onNew} className="w-full gap-1.5">
+          <Plus className="h-3.5 w-3.5" /> Nova comunicação
+        </Button>
+      )}
+    </aside>
+  );
+}
+
 function NewCommunicationDialog({ audience, catalog, open, onOpenChange, onCreated }: {
   audience: Audience;
   catalog: Catalog | null;
@@ -244,10 +284,10 @@ function NewCommunicationDialog({ audience, catalog, open, onOpenChange, onCreat
 }
 
 export default function CommunicationsPage() {
-  const { section = 'revendedor' } = useParams();
+  const { section = 'revendedor', commId } = useParams();
+  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [comms, setComms] = useState<Communication[]>([]);
-  const [editing, setEditing] = useState<Communication | null>(null);
   const [creating, setCreating] = useState(false);
 
   const load = async () => {
@@ -290,6 +330,46 @@ export default function CommunicationsPage() {
     load();
   };
 
+  const base = `/super-admin/comunicacao/${section}`;
+  const openComm = (c: Communication) => navigate(`${base}/${c.id}`);
+  const editing = commId ? comms.find((c) => c.id === commId) ?? null : null;
+
+  const newDialog = current && (
+    <NewCommunicationDialog
+      audience={current.audience}
+      catalog={catalog}
+      open={creating}
+      onOpenChange={setCreating}
+      onCreated={(c) => { setCreating(false); load(); openComm(c); }}
+    />
+  );
+
+  if (current && commId) {
+    return (
+      <div className="p-6 md:p-8 max-w-7xl mx-auto grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <CommunicationSidebar
+          title={current.title}
+          list={list}
+          base={base}
+          onNew={availableOrigins.length > 0 ? () => setCreating(true) : undefined}
+        />
+        {editing ? (
+          <CommunicationEditor
+            communication={editing}
+            catalog={catalog}
+            onClose={() => navigate(base)}
+            onSaved={load}
+          />
+        ) : (
+          <div className="text-sm text-muted-foreground">
+            {comms.length ? 'Comunicação não encontrada neste público.' : 'Carregando...'}
+          </div>
+        )}
+        {newDialog}
+      </div>
+    );
+  }
+
   const title = current?.title ?? (isSettings ? 'Configurações' : 'Histórico');
   const subtitle = current?.description
     ?? (isSettings ? 'Canal de e-mail e destinatários da administração.' : 'Tudo o que foi transmitido, com o payload de cada envio.');
@@ -326,7 +406,7 @@ export default function CommunicationsPage() {
 
           <div className="space-y-3">
             {list.map((c) => (
-              <CommunicationCard key={c.id} comm={c} catalog={catalog} onToggle={(v) => toggle(c, v)} onOpen={() => setEditing(c)} />
+              <CommunicationCard key={c.id} comm={c} catalog={catalog} onToggle={(v) => toggle(c, v)} onOpen={() => openComm(c)} />
             ))}
             {list.length === 0 && (
               <Card>
@@ -339,26 +419,13 @@ export default function CommunicationsPage() {
             )}
           </div>
 
-          <NewCommunicationDialog
-            audience={current.audience}
-            catalog={catalog}
-            open={creating}
-            onOpenChange={setCreating}
-            onCreated={(c) => { setCreating(false); load(); setEditing(c); }}
-          />
+          {newDialog}
         </>
       )}
 
       {isSettings && <EmailSettingsPanel gmail={catalog?.gmail_configured ?? null} />}
       {isHistory && <CommunicationHistory names={names} />}
 
-      <CommunicationEditor
-        communication={editing}
-        catalog={catalog}
-        open={!!editing}
-        onOpenChange={(o) => !o && setEditing(null)}
-        onSaved={() => { load(); setEditing(null); }}
-      />
     </div>
   );
 }

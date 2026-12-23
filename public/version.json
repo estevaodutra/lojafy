@@ -1,7 +1,7 @@
 {
-  "hash": "f0f5612aaab514a5c9266946cf6b68629325102d",
-  "shortHash": "f0f5612",
-  "message": "feat(comunicacao): módulo Comunicação — origem → payload JSON → transmissão",
+  "hash": "7f40ad548ccd46f1db9e5b6c4a70c4152bf5a199",
+  "shortHash": "7f40ad5",
+  "message": "fix(comunicacao): modal sem estouro horizontal e JSON com quebra de linha",
   "author": "Estevão Dutra",
-  "timestamp": 1798040857409
+  "timestamp": 1798041614923
 }

@@ -432,6 +432,7 @@ const App = () => {
                   <Route path="recursos/onboarding" element={<AdminOnboardingResource />} />
                   <Route path="comunicacao" element={<Navigate to="/super-admin/comunicacao/revendedor" replace />} />
                   <Route path="comunicacao/:section" element={<AdminCommunications />} />
+                  <Route path="comunicacao/:section/:commId" element={<AdminCommunications />} />
                   <Route path="recursos/emails" element={<Navigate to="/super-admin/comunicacao/revendedor" replace />} />
                   <Route path="recursos/webhooks" element={<AdminWebhooks />} />
                   <Route path="recursos/logs-alteracoes" element={<AdminAuditLogs />} />
