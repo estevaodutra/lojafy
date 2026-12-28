@@ -82,6 +82,9 @@ jobs:
           echo "==> aplicando integração Shopee"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < "/root/lojafy-deploy/migrations/20261228120000_shopee_integration.sql"
+          echo "==> atualizando o endereço da empresa no rodapé"
+          $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < "/root/lojafy-deploy/migrations/20261228140000_store_company_address.sql"
 
           echo "==> verificando tabela do onboarding"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
