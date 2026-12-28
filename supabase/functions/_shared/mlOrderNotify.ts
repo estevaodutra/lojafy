@@ -83,7 +83,7 @@ export function buildOrderVars(ctx: NonNullable<Awaited<ReturnType<typeof loadCo
   return {
     nome_parceiro: ctx.nome,
     numero_pedido: order.order_number,
-    numero_pedido_ml: order.ml_order_id ?? '-',
+    numero_pedido_ml: order.ml_order_id ?? order.shopee_order_id ?? '-',
     produtos: ctx.produtos,
     valor_venda: money(order.total_amount),
     valor_pagar: money(order.pix_amount ?? 0),

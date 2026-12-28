@@ -76,6 +76,12 @@ jobs:
           echo "==> aplicando módulo Comunicação (origem → payload → transmissão)"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < "/root/lojafy-deploy/migrations/20261223120000_communications.sql"
+          echo "==> fechando leitura pública das credenciais de marketplace"
+          $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < "/root/lojafy-deploy/migrations/20261228130000_protect_marketplace_secrets.sql"
+          echo "==> aplicando integração Shopee"
+          $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < "/root/lojafy-deploy/migrations/20261228120000_shopee_integration.sql"
 
           echo "==> verificando tabela do onboarding"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \

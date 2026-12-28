@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { cleanCPF, formatCPF, validateCPF } from '@/lib/cpf';
 import { cleanPhone, validatePhone } from '@/lib/phone';
-import { useMarketplaceCredentials } from '@/hooks/useMarketplaceCredentials';
+import { useMarketplaceClientId } from '@/hooks/useMarketplaceCredentials';
 import { mercadoLivreAuthUrl } from '@/lib/mercadoLivreAuth';
 import { BetaWarningDialog } from '@/components/integrations/BetaWarningDialog';
 import { MercadoLivreConnectionCard } from '@/components/reseller/MercadoLivreConnectionCard';
@@ -39,7 +39,7 @@ export function PartnerOnboardingDialog() {
   const [error, setError] = useState('');
   const [joined, setJoined] = useState(false);
   const [betaOpen, setBetaOpen] = useState(false);
-  const { credentials } = useMarketplaceCredentials('mercadolivre');
+  const mlClientId = useMarketplaceClientId('mercadolivre');
   const { data: mlIntegration, refetch: refreshMl } = useQuery({
     queryKey: ['onboarding-ml-integration', user?.id],
     queryFn: async () => {
@@ -209,8 +209,8 @@ export function PartnerOnboardingDialog() {
     </Dialog>
     <BetaWarningDialog open={betaOpen} onOpenChange={setBetaOpen} onConfirm={() => {
       if (!user?.id) return;
-      const clientId = credentials?.client_id || import.meta.env.VITE_ML_CLIENT_ID || '2003351424267574';
+      const clientId = mlClientId || import.meta.env.VITE_ML_CLIENT_ID || '2003351424267574';
       window.open(mercadoLivreAuthUrl(user.id, clientId), '_blank', 'noopener,noreferrer');
-    }} marketplaceName="Mercado Livre" authUrl={user?.id ? mercadoLivreAuthUrl(user.id, credentials?.client_id || import.meta.env.VITE_ML_CLIENT_ID || '2003351424267574') : undefined} />
+    }} marketplaceName="Mercado Livre" authUrl={user?.id ? mercadoLivreAuthUrl(user.id, mlClientId || import.meta.env.VITE_ML_CLIENT_ID || '2003351424267574') : undefined} />
   </>;
 }

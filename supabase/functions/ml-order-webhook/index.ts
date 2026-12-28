@@ -2340,7 +2340,9 @@ async function ensureOrderPix(orderId: string, opts: { force?: boolean; notifyRe
 
   const description = walletDebt > 0
     ? `Fulfillment Pedido #${order.order_number} (Pedido R$ ${(base - walletDeducted).toFixed(2)} + Débito Carteira R$ ${walletDebt.toFixed(2)})`
-    : `Fulfillment Pedido ML #${order.ml_order_id ?? ''} (Ped. #${order.order_number})`;
+    : order.shopee_order_id
+      ? `Fulfillment Pedido Shopee #${order.shopee_order_id} (Ped. #${order.order_number})`
+      : `Fulfillment Pedido ML #${order.ml_order_id ?? ''} (Ped. #${order.order_number})`;
 
   const pixRes = await generatePix24h({
     orderNumber: order.order_number,
@@ -3123,6 +3125,15 @@ serve(async (req) => {
         return new Response(JSON.stringify({ success: false, error: 'Pedido não está em pendência.' }), {
           status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
+      }
+      // Venda da Shopee: o reparo abaixo consulta o Mercado Livre e não se aplica
+      if (ord.shopee_order_id) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: ord.payment_status === 'paid'
+            ? 'Venda da Shopee já paga: trate manualmente (estorno ao parceiro ou ajuste de status).'
+            : 'Venda da Shopee: cadastre no catálogo o SKU e o preço do produto. O pedido é liberado na próxima sincronização (até 15 minutos).',
+        }), { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
       }
       // Venda ML que o parceiro já pagou "por fora" (pedido manual pago com a mesma etiqueta):
       // cancela o pedido ML na plataforma e devolve à carteira o que a esteira debitou.

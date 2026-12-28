@@ -179,6 +179,9 @@ const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
   const { isSuperAdmin, isSupplier } = useUserRole();
 
   const isAdmin = profile?.role === 'admin' || profile?.role === 'super_admin';
+  // A etiqueta da Shopee é emitida pelo parceiro no Seller Centre, então ele mesmo a anexa
+  const isOwnShopeeOrder = !!(order as any)?.shopee_order_id && !!profile?.user_id && order?.reseller_id === profile.user_id;
+  const canUploadLabel = isAdmin || isSupplier() || isOwnShopeeOrder;
   const showAdminMetrics = isSuperAdmin() || isAdmin;
   const canManageShippingFiles = isAdmin || isSupplier();
 
@@ -697,7 +700,7 @@ const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
   };
 
   const handleFileUpload = async (file: File) => {
-    if (!orderId || (!isAdmin && !isSupplier())) return;
+    if (!orderId || !canUploadLabel) return;
     setIsUploading(true);
     try {
       const fileExtension = file.name.split('.').pop();
@@ -1508,7 +1511,7 @@ const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
                 <AccordionContent className="pt-1.5 pb-2.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium text-muted-foreground">Etiquetas Disponíveis:</span>
-                    {canManageShippingFiles && (
+                    {canUploadLabel && (
                       <div>
                         <Input
                           type="file"
@@ -1531,7 +1534,7 @@ const OrderDetailsModal: React.FC<OrderDetailsModalProps> = ({
                     )}
                   </div>
 
-                  {uploadFile && canManageShippingFiles && (
+                  {uploadFile && canUploadLabel && (
                     <div className="p-2 border rounded bg-muted/40 flex items-center justify-between text-xs">
                       <span className="truncate max-w-[200px] font-medium">{uploadFile.name}</span>
                       <div className="flex items-center gap-1.5">

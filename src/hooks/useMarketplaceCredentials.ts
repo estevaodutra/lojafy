@@ -84,3 +84,16 @@ export const useMarketplaceCredentials = (marketplace: string = "mercadolivre") 
     isUpdating: updateCredentials.isPending,
   };
 };
+
+/** ID público do app (usado na URL de autorização). As credenciais completas são só do super admin. */
+export const useMarketplaceClientId = (marketplace: string = "mercadolivre") => {
+  const { data = null } = useQuery({
+    queryKey: ["marketplace-client-id", marketplace],
+    queryFn: async (): Promise<string | null> => {
+      const { data, error } = await (supabase as any).rpc("get_marketplace_client_id", { p_marketplace: marketplace });
+      if (error) throw error;
+      return data;
+    },
+  });
+  return data;
+};

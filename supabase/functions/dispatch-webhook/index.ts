@@ -1087,7 +1087,7 @@ async function buildUniversalOrderPayload(
   // Valores de demonstração somente quando não há pedido real (modo teste)
   const isDemoPayload = !order?.id;
   const tracking = order?.tracking_code || order?.tracking_number || (isDemoPayload && order?.ml_order_id ? 'BR104920492ML' : null);
-  const carrier = order?.ml_order_id ? 'Mercado Envios' : (order?.carrier || 'Mercado Envios');
+  const carrier = order?.ml_order_id ? 'Mercado Envios' : order?.shopee_order_id ? (order.shipping_method_name || 'Shopee') : (order?.carrier || 'Mercado Envios');
   const hasLabel = !!signedLabelUrl || extraOptions?.event_reason === 'shipping_label_attached';
 
   // 8. Dados de Pagamento e Pix

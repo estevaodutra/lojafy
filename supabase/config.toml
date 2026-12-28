@@ -250,3 +250,12 @@ verify_jwt = false
 
 [functions.communication-admin]
 verify_jwt = false
+
+[functions.shopee-connect]
+verify_jwt = false
+
+[functions.shopee-push]
+verify_jwt = false
+
+[functions.shopee-sync]
+verify_jwt = false

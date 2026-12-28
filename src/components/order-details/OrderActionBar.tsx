@@ -84,7 +84,8 @@ export const OrderActionBar = ({
   const canManage = isAdmin || isSupplier;
 
   // Verifica se o pedido está vinculado ao Mercado Livre
-  const isMlLinked = Boolean(
+  // Vendas da Shopee usam a mesma referência de PIX (ml_pay_), mas não existem no Mercado Livre
+  const isMlLinked = !order.shopee_order_id && order.channel !== 'shopee' && Boolean(
     order.ml_order_id ||
     order.channel === 'mercadolivre' ||
     order.payment_method === 'mercadolivre' ||

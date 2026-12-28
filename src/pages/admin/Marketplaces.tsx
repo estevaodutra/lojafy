@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "@/hooks/use-toast";
 import { useMarketplaceCredentials } from "@/hooks/useMarketplaceCredentials";
+import { ShopeeSettings } from "@/components/admin/ShopeeSettings";
 import MlMensagens from "@/pages/reseller/MlMensagens";
 import MlMetricas from "@/pages/reseller/MlMetricas";
 import MlPromocoes from "@/pages/reseller/MlPromocoes";
@@ -1788,6 +1789,19 @@ export default function Marketplaces() {
     handleTabChange('listings');
   };
 
+  if (selectedMarketplace === 'shopee') {
+    return (
+      <div className="space-y-6">
+        <Button variant="outline" size="sm" onClick={() => handleSelectMarketplace(null)} className="gap-1.5 text-xs h-8">
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Voltar para Marketplaces
+        </Button>
+        <h1 className="text-3xl font-bold">Shopee</h1>
+        <ShopeeSettings />
+      </div>
+    );
+  }
+
   // Se nenhum marketplace selecionado, exibe o Hub com os Cards
   if (selectedMarketplace !== 'mercadolivre') {
     return (
@@ -1886,44 +1900,35 @@ export default function Marketplaces() {
             </CardFooter>
           </Card>
 
-          {/* Card Shopee (Em breve) */}
-          <Card className="flex flex-col justify-between border border-border/60 opacity-80 hover:opacity-100 transition-all bg-card/50">
+          {/* Card Shopee */}
+          <Card
+            className="flex flex-col justify-between border-2 border-orange-400/70 hover:border-orange-500 transition-all cursor-pointer"
+            onClick={() => handleSelectMarketplace('shopee')}
+          >
             <div className="p-6 space-y-4">
               <div className="flex items-start justify-between">
                 <div className="h-14 w-14 rounded-2xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center p-2 shadow-sm overflow-hidden">
-                  <img 
-                    src="/shopee-logo.png" 
-                    alt="Shopee" 
-                    className="h-10 w-10 object-contain"
-                    onError={(e) => {
-                      e.target.style.display = 'none';
-                    }}
-                  />
+                  <img src="/shopee-logo.png" alt="Shopee" className="h-10 w-10 object-contain" />
                 </div>
-                <Badge variant="outline" className="border-amber-500/30 text-amber-600 bg-amber-500/10">
-                  Em breve
-                </Badge>
+                <Badge variant="outline" className="border-orange-500/30 text-orange-600 bg-orange-500/10">Beta</Badge>
               </div>
-
               <div>
                 <h3 className="text-xl font-bold text-foreground">Shopee</h3>
                 <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                  Sincronização em massa de anúncios, suporte a etiquetas Shopee Xpress e gestão unificada de pedidos.
+                  Conexão das lojas dos parceiros e importação automática de vendas.
                 </p>
               </div>
-
-              <div className="space-y-1.5 pt-4">
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>Progresso da integração</span>
-                  <span className="font-semibold text-foreground">65%</span>
-                </div>
-                <Progress value={65} className="h-1.5 bg-muted" />
-              </div>
             </div>
-
             <CardFooter className="p-6 pt-0">
-              <Button variant="outline" disabled className="w-full text-muted-foreground">
-                Em desenvolvimento
+              <Button
+                className="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold gap-2"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSelectMarketplace('shopee');
+                }}
+              >
+                Acessar Shopee
+                <ArrowRight className="h-4 w-4" />
               </Button>
             </CardFooter>
           </Card>

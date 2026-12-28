@@ -183,9 +183,9 @@ serve(async (req) => {
 
     console.log('Found order:', orderData.id, 'Current status:', orderData.status);
 
-    // Pedidos Mercado Livre: caminho único de confirmação.
+    // Pedidos Mercado Livre e Shopee: caminho único de confirmação.
     // Sempre que possível confirma status e valor direto na API do Mercado Pago.
-    if (orderData.ml_order_id) {
+    if (orderData.ml_order_id || orderData.shopee_order_id) {
       let verifiedStatus = webhookData.status;
       let verifiedAmount = Number(webhookData.amount ?? 0);
       let verifiedWithMp = false;

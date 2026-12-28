@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ShoppingBag, Store, Package, Link2, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Store, Package, Link2, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,8 +12,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { BetaWarningDialog } from '@/components/integrations/BetaWarningDialog';
 import { MercadoLivreConnectionCard } from '@/components/reseller/MercadoLivreConnectionCard';
+import { ShopeeConnectionCard } from '@/components/reseller/ShopeeConnectionCard';
 import { mercadoLivreAuthUrl } from '@/lib/mercadoLivreAuth';
-import { useMarketplaceCredentials } from '@/hooks/useMarketplaceCredentials';
+import { useMarketplaceClientId } from '@/hooks/useMarketplaceCredentials';
 import { useToast } from '@/hooks/use-toast';
 import MlAnuncios from './MlAnuncios';
 import MlMensagens from './MlMensagens';
@@ -24,14 +25,6 @@ import MlPublicidade from './MlPublicidade';
 import MlFaturamento from './MlFaturamento';
 
 const comingSoonMarketplaces = [
-  {
-    name: 'Shopee',
-    icon: ShoppingBag,
-    description: 'Sincronize produtos, gerencie pedidos e estoque automaticamente',
-    color: 'text-orange-600',
-    bgColor: 'bg-orange-100',
-    progress: 65,
-  },
   {
     name: 'Amazon',
     icon: Package,
@@ -74,7 +67,7 @@ const NotConnected = () => (
 const LojafyIntegra = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const { credentials } = useMarketplaceCredentials('mercadolivre');
+  const mlClientId = useMarketplaceClientId('mercadolivre');
   const [showBetaWarning, setShowBetaWarning] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'integracoes';
@@ -123,7 +116,7 @@ const LojafyIntegra = () => {
 
   const getMercadoLivreAuthUrl = () => {
     const userId = user?.id || '';
-    const clientId = credentials?.client_id || import.meta.env.VITE_ML_CLIENT_ID || '2003351424267574';
+    const clientId = mlClientId || import.meta.env.VITE_ML_CLIENT_ID || '2003351424267574';
     return mercadoLivreAuthUrl(userId, clientId);
   };
 
@@ -206,6 +199,7 @@ const LojafyIntegra = () => {
             <h2 className="text-xl font-semibold mb-4">Marketplaces Disponíveis</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               <MercadoLivreConnectionCard accountId={mlIntegration?.ml_user_id} onConnect={() => setShowBetaWarning(true)} />
+              <ShopeeConnectionCard />
 
               {comingSoonMarketplaces.map((marketplace) => (
                 <Card key={marketplace.name} className="opacity-75 hover:opacity-90 transition-opacity">

@@ -99,7 +99,7 @@ export const MercadoLivreSettings = () => {
                     <Input
                       id="ml_client_secret"
                       type={showSecret ? "text" : "password"}
-                      placeholder="Ex: xxhhZC2YUeAi2GWMM222aPstgCfu0GTL"
+                      placeholder="Client Secret do aplicativo"
                       value={clientSecret}
                       onChange={(e) => setClientSecret(e.target.value)}
                       className="pr-10 h-10 text-sm"

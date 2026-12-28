@@ -187,8 +187,8 @@ serve(async (req) => {
 
     console.log('Found order:', orderData.id);
 
-    // Pedidos Mercado Livre: caminho único de confirmação (não cancela por PIX vencido)
-    if (orderData.ml_order_id) {
+    // Pedidos Mercado Livre e Shopee: caminho único de confirmação (não cancela por PIX vencido)
+    if (orderData.ml_order_id || orderData.shopee_order_id) {
       const result = await handleMlOrderPayment(supabase, orderData.id, {
         status: paymentData.status,
         paymentId: paymentId.toString(),

@@ -24,7 +24,7 @@ serve(async (req) => {
     
     // Obter credenciais do Mercado Livre
     let mlClientId = Deno.env.get('ML_CLIENT_ID') || '2003351424267574';
-    let mlClientSecret = Deno.env.get('ML_CLIENT_SECRET') || 'xxhhZC2YUeAi2GWMM222aPstgCfu0GTL';
+    let mlClientSecret = Deno.env.get('ML_CLIENT_SECRET') || '';
 
     try {
       const { data: platSettings } = await supabase
