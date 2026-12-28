@@ -3,6 +3,7 @@ import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import { Facebook, Instagram, Twitter, Youtube, CreditCard, Shield, Truck, Clock } from "lucide-react";
 import { useStoreConfig } from "@/hooks/useStoreConfig";
+import { COMPANY } from "@/lib/company";
 const Footer = () => {
   const {
     config
@@ -56,6 +57,7 @@ const Footer = () => {
               <li><Link to="/quem-somos" className="hover:text-primary transition-colors">Quem Somos</Link></li>
               <li><Link to="/politica-troca" className="hover:text-primary transition-colors">Política de Troca</Link></li>
               <li><Link to="/termos-uso" className="hover:text-primary transition-colors">Termos de Uso</Link></li>
+              <li><Link to="/politica-privacidade" className="hover:text-primary transition-colors">Política de Privacidade</Link></li>
               <li><Link to="/faq" className="hover:text-primary transition-colors">FAQ</Link></li>
               <li><Link to="/rastrear-pedido" className="hover:text-primary transition-colors">Rastrear Pedido</Link></li>
             </ul>
@@ -126,6 +128,7 @@ const Footer = () => {
           {/* Copyright */}
           <div className="text-center text-sm text-muted-foreground">
             <p>© 2024 {config?.store_name || "Lojafy"}. Todos os direitos reservados.</p>
+            <p className="mt-1">Lojafy é operada por {COMPANY.legalName}, CNPJ {COMPANY.cnpj}</p>
             <p className="mt-1">
               <span>{config?.footer_developed_text || "Desenvolvido com ❤️ para você"}</span>
             </p>

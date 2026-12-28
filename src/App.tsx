@@ -41,6 +41,7 @@ const Busca = lazy(() => import("./pages/Busca"));
 const QuemSomos = lazy(() => import("./pages/QuemSomos"));
 const PoliticaTroca = lazy(() => import("./pages/PoliticaTroca"));
 const TermosUso = lazy(() => import("./pages/TermosUso"));
+const PoliticaPrivacidade = lazy(() => import("./pages/PoliticaPrivacidade"));
 const FAQ = lazy(() => import("./pages/FAQ"));
 const RastrearPedido = lazy(() => import("./pages/RastrearPedido"));
 const RankingProdutos = lazy(() => import("./pages/RankingProdutos"));
@@ -278,6 +279,7 @@ const App = () => {
                 <Route path="/quem-somos" element={<QuemSomos />} />
                 <Route path="/politica-troca" element={<PoliticaTroca />} />
                 <Route path="/termos-uso" element={<TermosUso />} />
+                <Route path="/politica-privacidade" element={<PoliticaPrivacidade />} />
                 <Route path="/faq" element={<FAQ />} />
                 <Route path="/rastrear-pedido" element={<RastrearPedido />} />
                 <Route path="/pagamento/:orderId" element={<PublicOrderPayment />} />

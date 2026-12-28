@@ -13,8 +13,10 @@ const formatDate = (iso: string) => new Date(iso).toLocaleString('pt-BR', { date
 
 export function ShopeeConnectionCard() {
   const { toast } = useToast();
-  const { integration, isLoading, connect, sync, disconnect } = useShopeeIntegration();
+  const { integration, configured, isLoading, connect, sync, disconnect } = useShopeeIntegration();
   const connected = !!integration?.is_active;
+  // Sem as chaves do app não há como autorizar lojas
+  const awaitingApproval = configured === false && !connected;
   const busy = isLoading || connect.isPending || sync.isPending || disconnect.isPending;
 
   const onError = (title: string) => (error: Error) =>
@@ -37,10 +39,14 @@ export function ShopeeConnectionCard() {
       <CardHeader>
         <div className="flex items-center justify-between">
           <img src="/shopee-logo.png" alt="Logo da Shopee" className="h-14 w-14 rounded-lg object-contain" />
-          <Badge className={connected ? 'bg-green-500 hover:bg-green-600' : 'bg-orange-500 hover:bg-orange-600'}>
-            {connected && <CheckCircle2 className="mr-1 h-3 w-3" />}
-            {connected ? 'Conectado' : integration ? 'Reconectar' : 'Disponível'}
-          </Badge>
+          {awaitingApproval ? (
+            <Badge variant="outline" className="border-amber-600 text-amber-600">Em homologação</Badge>
+          ) : !isLoading && (
+            <Badge className={connected ? 'bg-green-500 hover:bg-green-600' : 'bg-orange-500 hover:bg-orange-600'}>
+              {connected && <CheckCircle2 className="mr-1 h-3 w-3" />}
+              {connected ? 'Conectado' : integration ? 'Reconectar' : 'Disponível'}
+            </Badge>
+          )}
         </div>
         <CardTitle className="mt-4">Shopee</CardTitle>
         <CardDescription>
@@ -77,11 +83,11 @@ export function ShopeeConnectionCard() {
         <Button
           className="w-full"
           variant={connected ? 'outline' : 'default'}
-          disabled={busy}
+          disabled={busy || awaitingApproval}
           onClick={() => connect.mutate(undefined, { onError: onError('Não foi possível conectar') })}
         >
-          <Link2 className="mr-2 h-4 w-4" />
-          {integration ? 'Reconectar' : 'Integrar'}
+          {!awaitingApproval && <Link2 className="mr-2 h-4 w-4" />}
+          {awaitingApproval ? 'Aguardando aprovação da Shopee' : integration ? 'Reconectar' : 'Integrar'}
         </Button>
         {connected && (
           <AlertDialog>

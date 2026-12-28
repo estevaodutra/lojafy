@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -189,7 +190,7 @@ const TermosUso = () => {
               <p className="text-muted-foreground">
                 Respeitamos sua privacidade e estamos comprometidos com a proteção de seus dados pessoais 
                 de acordo com a Lei Geral de Proteção de Dados (LGPD). Para mais informações, 
-                consulte nossa Política de Privacidade.
+                consulte nossa <Link to="/politica-privacidade" className="text-primary underline">Política de Privacidade</Link>.
               </p>
             </CardContent>
           </Card>

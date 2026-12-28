@@ -44,6 +44,13 @@ export function useShopeeIntegration() {
     },
   });
 
+  // undefined = não deu para saber: o card segue normal e o erro aparece ao clicar
+  const { data: configured, isLoading: isLoadingStatus } = useQuery({
+    queryKey: ['shopee-status', user?.id],
+    enabled: !!user?.id,
+    queryFn: async () => (await callShopee<{ configured: boolean }>('status')).configured,
+  });
+
   const connect = useMutation({
     mutationFn: async () => {
       const { url } = await callShopee<{ url: string }>('auth_url');
@@ -56,5 +63,5 @@ export function useShopeeIntegration() {
   });
   const disconnect = useMutation({ mutationFn: () => callShopee('disconnect'), onSettled: refresh });
 
-  return { integration, isLoading, connect, sync, disconnect };
+  return { integration, configured, isLoading: isLoading || isLoadingStatus, connect, sync, disconnect };
 }

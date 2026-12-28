@@ -1,5 +1,5 @@
 // shopee-connect — ações do painel (exige usuário logado).
-//   auth_url | exchange | sync | disconnect      parceiro, na própria loja
+//   status | auth_url | exchange | sync | disconnect      parceiro, na própria loja
 //   get_config | save_config                     super admin
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { buildAuthUrl, exchangeCode, loadShopeeConfig, shopeePushUrl, shopGet } from '../_shared/shopee.ts';
@@ -87,6 +87,7 @@ Deno.serve(async (req) => {
     }
 
     const cfg = await loadShopeeConfig(supabase);
+    if (body.action === 'status') return json({ success: true, configured: !!cfg });
     if (!cfg) return fail('A integração com a Shopee ainda não foi configurada pela Lojafy.');
 
     if (body.action === 'auth_url') {
