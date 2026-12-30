@@ -20,6 +20,20 @@ export interface WorkspaceList {
   workspaces: { owner_id: string; name: string }[];
 }
 
+export interface PartnerAccountAlerts {
+  owner_id: string;
+  name: string;
+  pending_orders: { id: string; order_number: string; ml_order_id: string; status: 'pendente' | 'pendencia' }[];
+  notifications: {
+    id: string;
+    title: string;
+    message: string;
+    type: string;
+    action_url: string | null;
+    created_at: string;
+  }[];
+}
+
 export interface Collaborator {
   id: string;
   email: string;
@@ -96,13 +110,42 @@ export async function listWorkspaces(): Promise<WorkspaceList> {
   return collaboratorsApi<WorkspaceList>({ action: 'workspaces' }, session.access_token);
 }
 
+/** Vendas pendentes e notificações não lidas das contas dos sócios. */
+export async function listPartnerAlerts(): Promise<PartnerAccountAlerts[]> {
+  const session = await getHomeSession();
+  if (!session) return [];
+  const { accounts } = await collaboratorsApi<{ accounts: PartnerAccountAlerts[] }>(
+    { action: 'alerts' },
+    session.access_token,
+  );
+  return accounts;
+}
+
+// Vendas de sócios já avisadas; zerado a cada login para o aviso voltar
+const SEEN_PARTNER_ORDERS_KEY = 'partner_orders_seen';
+export const seenPartnerOrders = {
+  get: (): string[] => {
+    try {
+      return JSON.parse(sessionStorage.getItem(SEEN_PARTNER_ORDERS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  },
+  add: (ids: string[]) =>
+    sessionStorage.setItem(
+      SEEN_PARTNER_ORDERS_KEY,
+      JSON.stringify([...new Set([...seenPartnerOrders.get(), ...ids])]),
+    ),
+  clear: () => sessionStorage.removeItem(SEEN_PARTNER_ORDERS_KEY),
+};
+
 /** Encerra no servidor uma sessão emprestada, sem disparar eventos de logout na tela. */
 async function revokeSession(accessToken?: string) {
   if (!accessToken) return;
   await supabase.auth.admin.signOut(accessToken, 'local').catch(() => undefined);
 }
 
-export async function enterWorkspace(ownerId: string, homePath: string) {
+export async function enterWorkspace(ownerId: string, homePath: string, destination = '/reseller/dashboard') {
   if (switching) return;
   switching = true;
   try {
@@ -127,7 +170,7 @@ export async function enterWorkspace(ownerId: string, homePath: string) {
     localStorage.setItem(ACTIVE_KEY, JSON.stringify(next));
     if (active) await revokeSession(previous.session?.access_token);
     // Recarrega tudo: nenhum dado em memória da conta anterior pode sobrar
-    window.location.href = '/reseller/dashboard';
+    window.location.href = destination;
   } catch (error) {
     switching = false;
     throw error;

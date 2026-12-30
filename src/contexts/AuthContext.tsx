@@ -8,6 +8,7 @@ import {
   getActiveWorkspace,
   isSwitchingWorkspace,
   returnToOwnAccount,
+  seenPartnerOrders,
   signOutHomeSession,
 } from '@/lib/workspace';
 
@@ -247,6 +248,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
       // Login novo: descarta qualquer conta de sócio que tenha ficado aberta
       clearWorkspace();
+      seenPartnerOrders.clear();
 
       // Send successful login event to N8N (non-blocking)
       sendAuthEvent('login', email, data.user?.id, 'success');

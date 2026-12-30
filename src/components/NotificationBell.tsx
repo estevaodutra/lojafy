@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { useNotifications } from '@/hooks/useNotifications';
+import { useEnterWorkspace, usePartnerAlerts } from '@/hooks/useWorkspaces';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -30,7 +31,18 @@ const typeColors: Record<string, string> = {
 
 export const NotificationBell = () => {
   const { notifications, unreadCount, loading, markAsRead, markAllAsReadSilent } = useNotifications();
+  const { data: partnerAlerts } = usePartnerAlerts();
+  const { enter } = useEnterWorkspace();
   const navigate = useNavigate();
+
+  // Avisos das contas dos sócios. Comunicados enviados a todos já aparecem na própria lista.
+  const own = new Set(notifications.map((n) => `${n.title}|${n.message}`));
+  const partnerNotifications = (partnerAlerts ?? []).flatMap((account) =>
+    account.notifications
+      .filter((n) => !own.has(`${n.title}|${n.message}`))
+      .map((n) => ({ ...n, is_read: false, owner_id: account.owner_id, owner_name: account.name })),
+  );
+  const totalUnread = unreadCount + partnerNotifications.length;
 
   const handleOpenChange = (open: boolean) => {
     if (open && unreadCount > 0) {
@@ -39,6 +51,12 @@ export const NotificationBell = () => {
   };
 
   const handleNotificationClick = (notification: any) => {
+    // Só é marcada como lida dentro da conta do sócio, para o titular não deixar de ver
+    if (notification.owner_id) {
+      const url = notification.action_url;
+      void enter(notification.owner_id, /^\/(?![/\\])/.test(url ?? '') ? url : undefined);
+      return;
+    }
     if (!notification.is_read) {
       markAsRead(notification.id);
     }
@@ -47,19 +65,22 @@ export const NotificationBell = () => {
     }
   };
 
-  const recentNotifications = notifications.slice(0, 10);
+  const recentNotifications: (typeof notifications[number] | typeof partnerNotifications[number])[] = [
+    ...partnerNotifications,
+    ...notifications.slice(0, 10),
+  ].sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   return (
     <Popover onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" className="relative">
           <Bell className="h-5 w-5" />
-          {unreadCount > 0 && (
+          {totalUnread > 0 && (
             <Badge 
               variant="destructive" 
               className="absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center p-0 text-xs"
             >
-              {unreadCount > 9 ? '9+' : unreadCount}
+              {totalUnread > 9 ? '9+' : totalUnread}
             </Badge>
           )}
           <span className="sr-only">Notificações</span>
@@ -114,6 +135,9 @@ export const NotificationBell = () => {
                         <p className="text-sm text-muted-foreground line-clamp-2">
                           {notification.message}
                         </p>
+                        {'owner_name' in notification && (
+                          <p className="text-xs font-medium text-primary">Conta de {notification.owner_name}</p>
+                        )}
                         <p className="text-xs text-muted-foreground">
                           {formatDistanceToNow(new Date(notification.created_at), {
                             addSuffix: true,

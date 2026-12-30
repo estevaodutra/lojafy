@@ -9,6 +9,7 @@ import { FavoritesProvider } from "@/contexts/FavoritesContext";
 import { CartProvider } from "@/contexts/CartContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ImpersonationBanner } from "@/components/admin/ImpersonationBanner";
+import { PartnerAlertsModal } from "@/components/workspace/PartnerAlertsModal";
 import { WorkspaceBanner } from "@/components/workspace/WorkspaceBanner";
 import { RoleBasedRoute } from "./components/auth/RoleBasedRoute";
 import { FeatureRoute } from "./components/auth/FeatureRoute";
@@ -252,6 +253,7 @@ const AppWithNotifications = () => {
 
       {/* Venda do Mercado Livre importada aguardando pagamento: avisa antes que o parceiro crie pedido por fora */}
       <PendingMlOrdersModal enabled={!requiresWhatsApp && !loading && !pendingNotification} />
+      <PartnerAlertsModal enabled={!requiresWhatsApp && !loading && !pendingNotification} />
     </>
   );
 };

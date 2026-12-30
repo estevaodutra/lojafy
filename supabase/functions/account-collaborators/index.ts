@@ -1,7 +1,7 @@
 // account-collaborators — sócios que operam a mesma conta de parceiro.
 //   list | invite | remove          titular da conta (ou colaborador dentro dela)
 //   preview | accept                convidado, com o token do convite
-//   workspaces | switch             colaborador, sempre com a sessão da PRÓPRIA conta
+//   workspaces | alerts | switch    colaborador, sempre com a sessão da PRÓPRIA conta
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4';
 import { enqueueEmail } from '../_shared/email.ts';
 
@@ -164,6 +164,40 @@ Deno.serve(async (req) => {
           .filter((r) => people.get(r.owner_id)?.role === 'reseller')
           .map((r) => ({ owner_id: r.owner_id, name: nameOf(people.get(r.owner_id)) ?? 'Conta do sócio' })),
       });
+    }
+
+    // Avisos das contas dos sócios, para quem acabou de entrar na própria conta
+    if (action === 'alerts') {
+      const rows = check(await supabase.from('account_collaborators')
+        .select('owner_id').eq('member_id', user.id)) as any[];
+      const people = await profilesOf(rows.map((r) => r.owner_id));
+      const owners = rows.map((r) => r.owner_id).filter((id) => people.get(id)?.role === 'reseller');
+      if (!owners.length) return json({ success: true, accounts: [] });
+
+      // Mesmos critérios do aviso de vendas pendentes do titular (src/hooks/usePendingMlOrders.ts)
+      const since = new Date(Date.now() - 15 * 86_400_000).toISOString();
+      const accounts = await Promise.all(owners.map(async (ownerId) => {
+        const [orders, notifications] = await Promise.all([
+          supabase.from('orders')
+            .select('id, order_number, ml_order_id, status, fulfillment_amount, is_archived')
+            .eq('user_id', ownerId).not('ml_order_id', 'is', null)
+            .in('payment_status', ['pending', 'failed']).in('status', ['pendente', 'pendencia'])
+            .gte('created_at', since).order('created_at', { ascending: false }).limit(20),
+          supabase.from('notifications')
+            .select('id, title, message, type, action_url, created_at')
+            .eq('user_id', ownerId).eq('is_read', false)
+            .order('created_at', { ascending: false }).limit(10),
+        ]);
+        return {
+          owner_id: ownerId,
+          name: nameOf(people.get(ownerId)) ?? 'Conta do sócio',
+          pending_orders: (check(orders) as any[])
+            .filter((o) => !o.is_archived && (o.status === 'pendencia' || o.fulfillment_amount != null))
+            .map((o) => ({ id: o.id, order_number: o.order_number, ml_order_id: o.ml_order_id, status: o.status })),
+          notifications: check(notifications),
+        };
+      }));
+      return json({ success: true, accounts });
     }
 
     if (action === 'switch') {
