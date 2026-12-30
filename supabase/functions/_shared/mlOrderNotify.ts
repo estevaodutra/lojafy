@@ -1,6 +1,7 @@
 // Notificações padronizadas do ciclo de vida de pedidos Mercado Livre:
 // e-mail (fila interna) + evento de webhook (CRM/n8n) + notificação in-app.
 import { enqueueEmail, enqueueAdminAlert, type EmailVars } from './email.ts';
+import { collaboratorEmails } from './collaborators.ts';
 import { buildOrderData, emitCommunicationEvent, emitSupplierOrderEvent } from './communications.ts';
 
 export type MlOrderEvent =
@@ -147,6 +148,11 @@ export async function notifyMlOrder(supabase: any, orderId: string, event: MlOrd
       }
       if (!handled) {
         await enqueueEmail(supabase, { slug, to: ctx.email, vars, orderId, dedupeKey: dedupe });
+        for (const to of await collaboratorEmails(supabase, ctx.resellerId)) {
+          await enqueueEmail(supabase, {
+            slug, to, vars, orderId, dedupeKey: `${dedupe}:colaborador:${to}`, accountName: ctx.nome,
+          });
+        }
       }
     }
 

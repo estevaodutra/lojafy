@@ -83,7 +83,7 @@ const Collaborators = () => {
       <div>
         <h1 className="text-2xl font-bold">Colaboradores</h1>
         <p className="text-muted-foreground">
-          Seu sócio entra com o login dele e processa os pedidos nesta conta.
+          Seu sócio entra com o login dele e processa os pedidos nesta conta. Ele também recebe os e-mails de venda.
         </p>
       </div>
 

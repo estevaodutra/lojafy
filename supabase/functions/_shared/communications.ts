@@ -8,6 +8,7 @@
 // Cada envio fica registrado em communication_dispatches (com o payload), deduplicado por
 // (comunicação, dedupe_key). Webhooks são entregues pelo communication-processor, com nova tentativa.
 import { enqueueEmail, getEmailSettings, type EmailVars } from './email.ts';
+import { collaboratorEmails } from './collaborators.ts';
 import { internalHeaders } from './internalAuth.ts';
 
 export type Audience = 'reseller' | 'supplier' | 'customer' | 'admin';
@@ -267,17 +268,26 @@ export async function dispatchCommunication(supabase: any, comm: CommunicationRo
       ...(mode !== 'fixed' ? input.recipient.emails : []),
       ...(mode !== 'audience' ? (emailCfg.fixed ?? []) : []),
     ].map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@'));
-    const recipients = [...new Set(list)];
+    const direct = [...new Set(list)];
+    // Sócios da conta recebem cópia. Ficam fora do payload: o webhook continua só com o titular.
+    const copies = input.recipient.type === 'reseller' && mode !== 'fixed' && input.origin !== 'test'
+      ? (await collaboratorEmails(supabase, input.recipient.id)).filter((e) => !direct.includes(e))
+      : [];
+    const recipients = [...direct, ...copies];
 
     let queued = 0;
     const reasons: string[] = [];
     for (const to of recipients) {
+      const isCopy = copies.includes(to);
+      const baseKey = input.legacyEmailKey ? input.legacyEmailKey(to) : `comm:${comm.slug}:${input.dedupeKey}:${to}`;
       const r = await enqueueEmail(supabase, {
         slug: emailCfg.template_slug,
         to,
         vars: input.vars,
         orderId: input.orderId ?? null,
-        dedupeKey: input.legacyEmailKey ? input.legacyEmailKey(to) : `comm:${comm.slug}:${input.dedupeKey}:${to}`,
+        // A chave legada é uma só por pedido: sem o sufixo a cópia seria descartada como repetida
+        dedupeKey: isCopy ? `${baseKey}:colaborador:${to}` : baseKey,
+        accountName: isCopy ? input.recipient.name : undefined,
         flush: false,
       });
       if (r.queued) queued++;

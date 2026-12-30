@@ -43,6 +43,8 @@ export async function enqueueEmail(supabase: any, params: {
   orderId?: string | null;
   dedupeKey?: string | null;
   flush?: boolean;
+  /** Cópia para colaborador: nome do titular, para o e-mail dizer de qual conta é o aviso. */
+  accountName?: string;
 }): Promise<{ queued: boolean; reason?: string }> {
   try {
     const to = (params.to || '').trim();
@@ -60,11 +62,15 @@ export async function enqueueEmail(supabase: any, params: {
     if (!tpl) return { queued: false, reason: 'template_inexistente' };
     if (!tpl.enabled) return { queued: false, reason: 'template_desativado' };
 
+    const accountNotice = params.accountName
+      ? `<div style="font-family:Arial,Helvetica,sans-serif;max-width:600px;margin:0 auto 12px;padding:12px 16px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;color:#1e3a8a;font-size:14px">Este aviso é da conta de <strong>${escapeHtml(params.accountName)}</strong>, em que você é colaborador. Para processar o pedido, entre nessa conta em "Trocar de conta".</div>`
+      : '';
+
     const row = {
       template_slug: tpl.slug,
       to_email: to,
-      subject: renderTemplate(tpl.subject, params.vars, { html: false }),
-      html: renderTemplate(tpl.html, params.vars, { html: true }),
+      subject: (params.accountName ? `[Conta de ${params.accountName}] ` : '') + renderTemplate(tpl.subject, params.vars, { html: false }),
+      html: accountNotice + renderTemplate(tpl.html, params.vars, { html: true }),
       order_id: params.orderId ?? null,
       dedupe_key: params.dedupeKey ?? null,
     };
