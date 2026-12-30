@@ -9,6 +9,7 @@ import { FavoritesProvider } from "@/contexts/FavoritesContext";
 import { CartProvider } from "@/contexts/CartContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ImpersonationBanner } from "@/components/admin/ImpersonationBanner";
+import { WorkspaceBanner } from "@/components/workspace/WorkspaceBanner";
 import { RoleBasedRoute } from "./components/auth/RoleBasedRoute";
 import { FeatureRoute } from "./components/auth/FeatureRoute";
 import { MandatoryNotificationModal } from "@/components/MandatoryNotificationModal";
@@ -53,6 +54,7 @@ const Auth = lazy(() => import("./pages/Auth"));
 const AuthOneTime = lazy(() => import("./pages/AuthOneTime"));
 const AuthPremium = lazy(() => import("./pages/AuthPremium"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
+const AcceptInvite = lazy(() => import("./pages/AcceptInvite"));
 const CourseCheckout = lazy(() => import("./pages/CourseCheckout"));
 
 // ── Customer panel ─────────────────────────────────────────────────────────
@@ -146,6 +148,7 @@ const ResellerSales = lazy(() => import("./pages/reseller/Sales"));
 const ResellerClients = lazy(() => import("./pages/reseller/Clients"));
 const ResellerFinanceiro = lazy(() => import("./pages/reseller/Financeiro"));
 const ResellerGoals = lazy(() => import("./pages/reseller/Goals"));
+const ResellerCollaborators = lazy(() => import("./pages/reseller/Collaborators"));
 const ResellerCatalog = lazy(() => import("./pages/reseller/Catalog"));
 const ResellerProducts = lazy(() => import("./pages/reseller/Products"));
 const ResellerOrders = lazy(() => import("./pages/reseller/Orders"));
@@ -229,6 +232,7 @@ const AppWithNotifications = () => {
     <>
       <AppContent />
       <ImpersonationBanner />
+      <WorkspaceBanner />
       <ChatWidget />
       <SystemUpdateNotification />
       <PWAInstallBanner />
@@ -292,6 +296,7 @@ const App = () => {
                 <Route path="/auth/onetime" element={<AuthOneTime />} />
                 <Route path="/auth/premium" element={<AuthPremium />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/convite" element={<AcceptInvite />} />
                 <Route path="/checkout/curso/:courseId" element={<CourseCheckout />} />
                 <Route path="/top_10_produtos" element={<ResellerTopProdutosVencedores />} />
                 <Route path="/demo-performance-vendedores" element={<PerformanceDashboardDemo />} />
@@ -502,6 +507,7 @@ const App = () => {
                   <Route path="clientes" element={<ResellerClients />} />
                   <Route path="financeiro" element={<ResellerFinanceiro />} />
                   <Route path="metas" element={<ResellerGoals />} />
+                  <Route path="colaboradores" element={<ResellerCollaborators />} />
                   <Route path="ml-sucesso" element={<MlSuccess />} />
                   <Route path="shopee/callback/:state" element={<ShopeeCallback />} />
                   <Route path="ml-anuncios" element={<MlAnuncios />} />

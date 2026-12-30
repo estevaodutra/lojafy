@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { WorkspaceSwitcher } from '@/components/workspace/WorkspaceSwitcher';
 import { LojafySidebarItem, LojafySidebarItemProps } from './LojafySidebarItem';
 
 export interface LojafyFooterActionItem extends Omit<LojafySidebarItemProps, 'exactMatch'> {
@@ -88,6 +89,8 @@ export const LojafySidebarFooter: React.FC<LojafySidebarFooterProps> = ({
           {actionItems.length > 0 && (
             <div className="h-px bg-sidebar-border/60 mx-1 my-1" />
           )}
+
+          <WorkspaceSwitcher collapsed={isCollapsed} />
 
           <DropdownMenu>
             {isCollapsed ? (

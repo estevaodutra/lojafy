@@ -85,6 +85,9 @@ jobs:
           echo "==> atualizando o endereço da empresa no rodapé"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
             < "/root/lojafy-deploy/migrations/20261228140000_store_company_address.sql"
+          echo "==> aplicando colaboradores da conta"
+          $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            < "/root/lojafy-deploy/migrations/20261230120000_account_collaborators.sql"
 
           echo "==> verificando tabela do onboarding"
           $DC exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \

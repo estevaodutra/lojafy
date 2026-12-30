@@ -259,3 +259,6 @@ verify_jwt = false
 
 [functions.shopee-sync]
 verify_jwt = false
+
+[functions.account-collaborators]
+verify_jwt = false

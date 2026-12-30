@@ -3,6 +3,13 @@ import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useNavigate } from 'react-router-dom';
+import {
+  clearWorkspace,
+  getActiveWorkspace,
+  isSwitchingWorkspace,
+  returnToOwnAccount,
+  signOutHomeSession,
+} from '@/lib/workspace';
 
 interface ImpersonationData {
   originalUserId: string;
@@ -50,6 +57,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         console.log('🚀 Auth state change:', event, session?.user?.id);
+        // Acesso à conta do sócio encerrado (ex.: colaborador removido): volta para a própria conta
+        if (event === 'SIGNED_OUT' && getActiveWorkspace() && !isSwitchingWorkspace()) {
+          setTimeout(() => returnToOwnAccount().catch(console.error), 0);
+          return;
+        }
+
         setSession(session);
         setUser(session?.user ?? null);
         
@@ -232,6 +245,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         return { error: { ...error, friendlyMessage: errorMessage, needsEmailConfirmation: error.message.includes('Email not confirmed') } };
       }
 
+      // Login novo: descarta qualquer conta de sócio que tenha ficado aberta
+      clearWorkspace();
+
       // Send successful login event to N8N (non-blocking)
       sendAuthEvent('login', email, data.user?.id, 'success');
 
@@ -357,16 +373,18 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       sessionStorage.removeItem('impersonation_data');
       setImpersonationData(null);
 
+      await signOutHomeSession();
+
       let globalError: any = null;
       try {
-        const { error } = await supabase.auth.signOut(); // global (revoga no servidor)
+        const { error } = await supabase.auth.signOut({ scope: 'local' }); // só este aparelho: sair não derruba os sócios que usam a mesma conta
         if (error) globalError = error;
       } catch (err) {
         globalError = err;
       }
 
       if (globalError) {
-        console.error('Global signOut failed, applying local fallback:', globalError);
+        console.error('signOut failed, applying local fallback:', globalError);
 
         // Tenta logout local (não usa rede)
         try {

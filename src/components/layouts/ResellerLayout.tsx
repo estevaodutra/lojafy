@@ -20,6 +20,7 @@ import {
   TrendingUp,
   Trophy,
   GraduationCap,
+  UserPlus,
 } from 'lucide-react';
 import { useFeature } from '@/hooks/useFeature';
 import {
@@ -135,6 +136,13 @@ const ResellerSidebar = () => {
         ]
       });
     }
+
+    groups.push({
+      label: 'Conta',
+      items: [
+        { title: 'Colaboradores', url: '/reseller/colaboradores', icon: UserPlus },
+      ]
+    });
 
     return groups;
   }, [hasTop10Feature, hasAcademyFeature, hasIntegraFeature]);

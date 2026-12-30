@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useEffectiveUser } from '@/hooks/useEffectiveUser';
 import { useAuth } from '@/contexts/AuthContext';
+import { useActiveWorkspace } from '@/hooks/useWorkspaces';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { formatCep, validateCep, fetchAddressByCep } from '@/lib/cep';
@@ -39,6 +40,7 @@ interface Address {
 const Settings = () => {
   const { effectiveUserId, originalUser } = useEffectiveUser();
   const { signOut } = useAuth();
+  const activeWorkspace = useActiveWorkspace();
   const { toast } = useToast();
   const [profile, setProfile] = useState<Profile>({
     first_name: '',
@@ -581,6 +583,16 @@ const Settings = () => {
       </Card>
 
       {/* Password Change */}
+      {activeWorkspace ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Alterar Senha</CardTitle>
+            <CardDescription>
+              A senha desta conta só pode ser alterada por {activeWorkspace.name}. Para trocar a sua, volte para a sua conta.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      ) : (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -619,6 +631,7 @@ const Settings = () => {
           </form>
         </CardContent>
       </Card>
+      )}
 
       <Separator />
 
